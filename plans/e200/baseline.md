@@ -42,8 +42,8 @@ assumed equivalent to another, even where the dies are shared.
 | MCU-014 | MPC5748G | MPC5748GRM, MPC5748G DS | PARTIAL (in tree) |
 | MCU-015 | MPC5777C | MPC5777CRM, DS, errata 2N45H / 3N45H | NOT ASSESSED |
 | MCU-016 | MPC5777M | MPC5777MRM Rev 4.3 (4.2 superseded), DS | NOT ASSESSED |
-| MCU-017 | S32R274 | S32R274RM, truncated and unreadable | BLOCKED |
-| MCU-018 | S32R372 | none | BLOCKED |
+| MCU-017 | S32R274 | S32R274RM, truncated and unreadable (replaced since; see D-002) | BLOCKED |
+| MCU-018 | S32R372 | none (S32R372RM added since; see D-003) | BLOCKED |
 | MCU-019 | SPC560B50 | RM0017, SPC560B50 DS | NOT ASSESSED |
 | MCU-020 | SPC564A80 | RM0029, SPC564A80 DS | NOT ASSESSED |
 | MCU-021 | SPC56EL60 | RM0032, SPC56EL60 DS | NOT ASSESSED |
@@ -119,9 +119,22 @@ regression suite, and the earlier "25 OK" baseline in
 | ID | Defect | Found | Effect |
 | --- | --- | --- | --- |
 | D-001 | `siul2_class_tables()` asserts `m < MPC57XX_SIUL2_MAX_MODULE_OUT` (256). The MPC5748G pin table has 305 distinct module outputs; the MPC5744P table has 121. The class is initialised when its type is registered, so every start of `qemu-system-ppc` aborts. Introduced by `a5369d1db4` ("hw/gpio/mpc57xx_siul2: Add the MPC5748G SIUL2"). | baseline test run | No ppc machine starts; no test can run |
-| D-002 | `S32R274RM` is a truncated download: its linearisation dictionary declares 24386406 bytes and the file has 9754745. Poppler cannot open it. | manifest | S32R274 blocked |
-| D-003 | No document for S32R372. | manifest | S32R372 blocked |
+| D-002 | `S32R274RM` is a truncated download: its linearisation dictionary declares 24386406 bytes and the file has 9754745. Poppler cannot open it. | manifest | S32R274 blocked. Closed, see below |
+| D-003 | No document for S32R372. | manifest | S32R372 blocked. Closed, see below |
 | D-004 | MPC5674FRM Rev 6 names the core `e200z759n3`; Rev 7 names it `e200z760n3`. | manifest | MPC5674F core identity unresolved until the architecture matrix settles it |
+
+### Defects closed since the baseline
+
+The rows above record the state on 2026-12-08 and are not rewritten.
+Closures are recorded here.
+
+| ID | Closed by | Resolution |
+| --- | --- | --- |
+| D-002 | `bfed01692cc7`, `1a1f08d7337e`, `a0972668eb7f` | `e200_references` moved to `e565035d5bcf`. That commit replaces the truncated file with `chips/S32R274RM.pdf` (S32R274RM Rev. 5.1, 06/2021, 4137 pages, readable). The manifest row is replaced, and MCU-017 now has an architecture matrix entry in `arch/spc56el-spc58-s32r.md`. `e565035d5bcf` was not yet on the `e200_references` origin when this was recorded. |
+| D-003 | `8d483ae59e66`, `235e6e203b04`, `aad6859129ce` | `e200_references` moved to `4acc83f224cf`, which adds `chips/S32R372RM.pdf` (S32R372RM Rev. 3.2, 11/2018). It is recorded in the manifest, and MCU-018 now has an architecture matrix entry in `arch/spc56el-spc58-s32r.md`. |
+
+With these, the `e200_references` pin in "Configuration" above is the
+baseline pin, not the current one.
 
 ## Change management
 
