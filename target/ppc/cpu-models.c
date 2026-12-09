@@ -258,6 +258,9 @@
     POWERPC_DEF_SVR("e200z7260n3",
                     "PowerPC e200z7260n3 core (S32R274, S32R372)",
                     CPU_POWERPC_e200z7260n3,  POWERPC_SVR_E200,  e200z7260n3)
+    /* No SVR on the z4 (S32R274RM Rev. 5.1 p. 350, Table 14-2 note 5) */
+    POWERPC_DEF("e200z4201n3",   CPU_POWERPC_e200z4201n3,
+                e200z4201n3, "PowerPC e200z4201n3 core (S32R274)")
     /* e300 family                                                           */
     POWERPC_DEF("e300c1",        CPU_POWERPC_e300c1,                 e300,
                 "PowerPC e300c1 core")

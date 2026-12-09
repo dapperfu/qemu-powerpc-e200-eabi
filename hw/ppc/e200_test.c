@@ -1,7 +1,7 @@
 /*
  * e200-test: a minimal machine for running bare-metal test programs on the
  * e200 cores (e200z446n3, e200z760n3, e200z4251n3, e200z4204n3, e200z210n3,
- * e200z7260n3).
+ * e200z7260n3, e200z4201n3).
  *
  * e200 fork only (github.com/dapperfu/qemu, branch e200-vle-mpc5744p).
  * Written with AI assistance; under docs/devel/code-provenance.rst it must
@@ -175,6 +175,7 @@ static void e200_test_class_init(ObjectClass *oc, const void *data)
         POWERPC_CPU_TYPE_NAME("e200z4204n3"),
         POWERPC_CPU_TYPE_NAME("e200z210n3"),
         POWERPC_CPU_TYPE_NAME("e200z7260n3"),
+        POWERPC_CPU_TYPE_NAME("e200z4201n3"),
         NULL,
     };
 

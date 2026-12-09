@@ -134,11 +134,13 @@ enum {
     CPU_POWERPC_e200z210n3         = 0x81100000,
     CPU_POWERPC_e200z760n3         = 0x81630000,
     /*
-     * S32R274/S32R372 cores: PVR is "-" in S32R274RM Rev. 5.1 Table 14-3
-     * (p. 352, PDF 362) and S32R372RM Rev. 3.2 Table 13-3 (p. 288, PDF
-     * 296). Placeholder value until a board read gives the real one.
+     * S32R274/S32R372 cores (e200z7260n3, e200z4201n3): PVR is "-" in
+     * S32R274RM Rev. 5.1 Table 14-3 (p. 352, PDF 362) and S32R372RM
+     * Rev. 3.2 Table 13-3 (p. 288, PDF 296). Placeholder values until a
+     * board read gives the real ones.
      */
     CPU_POWERPC_e200z7260n3        = 0x81640000,
+    CPU_POWERPC_e200z4201n3        = 0x81560000,
     /* e300 family */
     /* e300 cores */
     CPU_POWERPC_e300c1             = 0x00830010,

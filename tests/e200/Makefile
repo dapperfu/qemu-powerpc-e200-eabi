@@ -69,7 +69,7 @@ BOOKE_CPUS := e200z446n3 e200z760n3 e200z4204n3
 VLE_CPUS := e200z4251n3 e200z210n3
 # S32R274/S32R372 core checks (s32r_core_q1.S): one build per core,
 # image:cpu
-S32R_RUNS := s32r_core_q1_z7:e200z7260n3
+S32R_RUNS := s32r_core_q1_z7:e200z7260n3 s32r_core_q1_z4:e200z4201n3
 S32R_IMAGES := $(foreach r,$(S32R_RUNS),$(firstword $(subst :, ,$(r))))
 
 # devkit-mpc5744p images: own startup (devkit_crt0.S), console

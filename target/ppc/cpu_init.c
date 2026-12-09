@@ -3494,6 +3494,62 @@ POWERPC_FAMILY(e200z7260n3)(ObjectClass *oc, const void *data)
                  POWERPC_FLAG_E200;
 }
 
+/*
+ * S32R274 Main Core_0: dual-issue VLE only, 32-bit GPRs, EFPU2, no SPE2,
+ * 24-entry MPU, 8 KB I-cache and 4 KB D-cache, 64 KB DMEM. Its checker,
+ * the e200z419 Checker Core_0s, has no bus and runs no code of its own
+ * (14.15), so it is not a CPU here.
+ *
+ * Reference: S32R274RM Rev. 5.1 (2021-06), p. 337-339 (PDF 347-349),
+ *   14.1-14.3, Table 14-1; p. 346 (PDF 356), 14.15.
+ */
+static void init_proc_e200z4201n3(CPUPPCState *env)
+{
+    register_e200_s32r_sprs(env);
+}
+
+POWERPC_FAMILY(e200z4201n3)(ObjectClass *oc, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+    PowerPCCPUClass *pcc = POWERPC_CPU_CLASS(oc);
+
+    dc->desc = "e200z4201n3 core";
+    pcc->init_proc = init_proc_e200z4201n3;
+    pcc->check_pow = check_pow_hid0;
+    pcc->check_attn = check_attn_none;
+    pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
+                       PPC_SPE_SINGLE |
+                       PPC_WRTEE | PPC_RFDI | PPC_RFMCI |
+                       PPC_CACHE | PPC_CACHE_LOCK | PPC_CACHE_ICBI |
+                       PPC_CACHE_DCBZ | PPC_MEM_SYNC | PPC_MEM_EIEIO;
+    pcc->insns_flags2 = PPC2_ATOMIC_ISA206 | PPC2_VLE | PPC2_VLE_ONLY |
+                        PPC2_EFPU2;
+    /*
+     * The core names the same MSR fields as the z7 (Table 15-21, p. 397
+     * (PDF 407)). SPV is left out: the core has no SPE2 and 32-bit GPRs
+     * (Table 14-1), and QEMU would take MSR[SPE] as 64-bit GPRs.
+     */
+    pcc->msr_mask = (1ull << MSR_POW) |
+                    (1ull << MSR_CE) |
+                    (1ull << MSR_EE) |
+                    (1ull << MSR_PR) |
+                    (1ull << MSR_FP) |
+                    (1ull << MSR_ME) |
+                    (1ull << MSR_FE0) |
+                    (1ull << MSR_DE) |
+                    (1ull << MSR_FE1) |
+                    (1ull << MSR_IR) |
+                    (1ull << MSR_DR) |
+                    (1ull << MSR_PMM) |
+                    (1ull << MSR_RI);
+    pcc->mmu_model = POWERPC_MMU_REAL;
+    pcc->excp_model = POWERPC_EXCP_BOOKE;
+    pcc->bus_model = PPC_FLAGS_INPUT_BookE;
+    pcc->bfd_mach = bfd_mach_ppc_860;
+    pcc->flags = POWERPC_FLAG_CE | POWERPC_FLAG_DE | POWERPC_FLAG_PMM |
+                 POWERPC_FLAG_BUS_CLK | POWERPC_FLAG_E200;
+}
+
 enum fsl_e500_version {
     fsl_e500v1,
     fsl_e500v2,
