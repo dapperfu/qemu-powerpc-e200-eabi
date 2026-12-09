@@ -207,6 +207,7 @@ config DEVKIT_MPC5748G
 config S32R_SOC
     bool
     select UNIMP
+    select S32R_MC_ME
 
 config S32R
     bool
