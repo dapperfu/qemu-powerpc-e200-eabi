@@ -59,7 +59,8 @@ core from the manual's own tables.
 | Item | Value |
 | --- | --- |
 | Branch | `e200-vle-mpc5744p` |
-| Baseline commit | `ec1e5b3cea803324644bc662b5d2a6d6fda12b92` ("updated CLAUDE.md for new development") |
+| Baseline commit | `ec1e5b3cea803324644bc662b5d2a6d6fda12b92` ("updated CLAUDE.md for new development"), the last code change before the expansion |
+| Expansion brief | `1af8a2a1a9` adds `plans/computer_add_more_chips.md`, the brief this work follows. It was committed on top of `ec1e5b3cea` while the baseline was being taken. It is documentation only and does not change the build or the test results below. |
 | Working tree | clean |
 | QEMU version | `VERSION` 11.1.92 |
 | Upstream baseline | last sync tag `eabivle/base-20261204` (`ead5b5daec`); no `upstream` remote is configured in this checkout |
