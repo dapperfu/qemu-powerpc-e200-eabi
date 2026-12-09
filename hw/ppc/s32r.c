@@ -143,6 +143,25 @@ static void s32r372_machine_class_init(ObjectClass *oc, const void *data)
     S32R_MACHINE_CLASS(oc)->soc_type = TYPE_S32R372_SOC;
 }
 
+static void s32r274_machine_class_init(ObjectClass *oc, const void *data)
+{
+    MachineClass *mc = MACHINE_CLASS(oc);
+    static const char * const valid_cpu_types[] = {
+        POWERPC_CPU_TYPE_NAME("e200z4201n3"),
+        NULL,
+    };
+
+    mc->desc = "NXP S32R274 (e200z4201n3, 2x e200z7260n3; bare chip, "
+               "e200 fork)";
+    /* The SoC creates its three cores; -cpu cannot change them */
+    mc->default_cpu_type = POWERPC_CPU_TYPE_NAME("e200z4201n3");
+    mc->valid_cpu_types = valid_cpu_types;
+    mc->min_cpus = 3;
+    mc->max_cpus = 3;
+    mc->default_cpus = 3;
+    S32R_MACHINE_CLASS(oc)->soc_type = TYPE_S32R274_SOC;
+}
+
 static const TypeInfo s32r_machine_types[] = {
     {
         .name          = TYPE_S32R_MACHINE,
@@ -156,6 +175,10 @@ static const TypeInfo s32r_machine_types[] = {
         .name          = MACHINE_TYPE_NAME("s32r372"),
         .parent        = TYPE_S32R_MACHINE,
         .class_init    = s32r372_machine_class_init,
+    }, {
+        .name          = MACHINE_TYPE_NAME("s32r274"),
+        .parent        = TYPE_S32R_MACHINE,
+        .class_init    = s32r274_machine_class_init,
     },
 };
 

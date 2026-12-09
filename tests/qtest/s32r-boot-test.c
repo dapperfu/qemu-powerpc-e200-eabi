@@ -13,6 +13,13 @@
  *   - Boot locations, mirrors, SRAM and DMEM addresses.
  *     Reference: S32R372RM Rev. 3.2 (2018-11), attachment
  *     S32R372_memory_map.xlsx, sheet "NVM-Overlay, RAM & Local Memory".
+ *   - S32R274: the same RCHW and search; Core_0 (z4) boots when the DCF
+ *     says nothing else, as the reset value of dcl_soc_conf_1 selects.
+ *     Reference: S32R274RM Rev. 5.1 (2021-06), p. 3373 (PDF 3383),
+ *     64.5.5.1-64.5.5.2; p. 3363 (PDF 3373), Table 64-3; attachments
+ *     S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map", and
+ *     S32R274_UTest_Memory_Map_DCF_Rev11.xlsx, sheets "UTEST DCF
+ *     Clients" and "Reg Bit Description".
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -152,6 +159,68 @@ static void test_s32r372_boot_core(void)
     unlink(sector);
 }
 
+/* No RCHW: nothing starts; flash, mirrors, SRAM and the three DMEMs */
+static void test_s32r274_no_image(void)
+{
+    QTestState *qts = qtest_init("-M s32r274");
+
+    g_assert_false(qtest_qom_get_bool(qts, SOC, "booted"));
+    g_assert_false(core_running(qts, 0));
+    g_assert_false(core_running(qts, 1));
+    g_assert_false(core_running(qts, 2));
+
+    g_assert_cmphex(qtest_readl(qts, 0x0080FFFC), ==, 0xFFFFFFFF);
+    g_assert_cmphex(qtest_readl(qts, 0x00FFFFFC), ==, 0xFFFFFFFF);
+    g_assert_cmphex(qtest_readl(qts, 0x0117FFFC), ==, 0xFFFFFFFF);
+    g_assert_cmphex(qtest_readl(qts, 0x08F98000), ==, 0xFFFFFFFF);
+    g_assert_cmphex(qtest_readl(qts, 0x0917FFFC), ==, 0xFFFFFFFF);
+
+    qtest_writel(qts, 0x4017FFFC, 0x9ABCDEF0);
+    qtest_writel(qts, 0x50800000, 0x00000000);
+    qtest_writel(qts, 0x5081FFFC, 0x11111111);
+    qtest_writel(qts, 0x50820000, 0x22222222);
+    g_assert_cmphex(qtest_readl(qts, 0x4017FFFC), ==, 0x9ABCDEF0);
+    g_assert_cmphex(qtest_readl(qts, 0x50800000), ==, 0x00000000);
+    g_assert_cmphex(qtest_readl(qts, 0x5081FFFC), ==, 0x11111111);
+    g_assert_cmphex(qtest_readl(qts, 0x50820000), ==, 0x22222222);
+    qtest_quit(qts);
+}
+
+/* Core_0 (z4) boots by default; the last flash block is in the mirror */
+static void test_s32r274_boot(void)
+{
+    g_autofree char *sector = make_sector(0x015A, 0x00F9C008);
+    QTestState *qts;
+
+    qts = qtest_initf("-M s32r274 "
+        "-device loader,file=%s,addr=0x00F9C000,force-raw=on", sector);
+    g_assert_true(qtest_qom_get_bool(qts, SOC, "booted"));
+    g_assert_true(qtest_qom_get_bool(qts, SOC, "boot-vle"));
+    g_assert_cmphex(soc_get_u32(qts, "boot-address"), ==, 0x00F9C008);
+    g_assert_true(core_running(qts, 0));
+    g_assert_false(core_running(qts, 1));
+    g_assert_false(core_running(qts, 2));
+    g_assert_cmphex(qtest_readl(qts, 0x08F9C004), ==, 0x00F9C008);
+    qtest_quit(qts);
+    unlink(sector);
+}
+
+/* boot-core=1: a DCF record that selects Core_1 (z7a) */
+static void test_s32r274_boot_z7a(void)
+{
+    g_autofree char *sector = make_sector(0x015A, 0x01140000);
+    QTestState *qts;
+
+    qts = qtest_initf("-M s32r274,boot-core=1 "
+        "-device loader,file=%s,addr=0x01040000,force-raw=on", sector);
+    g_assert_cmphex(soc_get_u32(qts, "boot-address"), ==, 0x01140000);
+    g_assert_false(core_running(qts, 0));
+    g_assert_true(core_running(qts, 1));
+    g_assert_false(core_running(qts, 2));
+    qtest_quit(qts);
+    unlink(sector);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -160,6 +229,9 @@ int main(int argc, char **argv)
     qtest_add_func("/s32r-boot/s32r372/search-order",
                    test_s32r372_search_order);
     qtest_add_func("/s32r-boot/s32r372/boot-core", test_s32r372_boot_core);
+    qtest_add_func("/s32r-boot/s32r274/no-image", test_s32r274_no_image);
+    qtest_add_func("/s32r-boot/s32r274/boot", test_s32r274_boot);
+    qtest_add_func("/s32r-boot/s32r274/boot-z7a", test_s32r274_boot_z7a);
 
     return g_test_run();
 }

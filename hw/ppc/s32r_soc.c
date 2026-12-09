@@ -216,6 +216,179 @@ static const S32RSoCInfo s32r372_info = {
     .num_unimplemented = ARRAY_SIZE(s32r372_unimplemented),
 };
 
+/*
+ * S32R274: Main Core_0, an e200z4201n3 (z4a) in delayed lockstep with
+ * the Checker Core_0s, and two e200z7260n3, Core_1 (z7a) and Core_2
+ * (z7b). Each main core has 64 KB of DMEM. The checker has no bus and
+ * runs no code of its own, so it is not a CPU here; nothing of the
+ * lockstep is modelled.
+ * Reference: S32R274RM Rev. 5.1 (2021-06), p. 337 (PDF 347), 14.1;
+ *   p. 346 (PDF 356), 14.15; DMEM bases from the attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map"
+ *   ("D-MEM core_0/1/2").
+ */
+static const S32RCore s32r274_cores[] = {
+    { "Core_0 (z4a)", POWERPC_CPU_TYPE_NAME("e200z4201n3"), 0x50800000 },
+    { "Core_1 (z7a)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50810000 },
+    { "Core_2 (z7b)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50820000 },
+};
+
+/*
+ * S32R274 flash.
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map".
+ */
+static const S32RRegion s32r274_roms[] = {
+    /* UTest block, 16 KB */
+    { "utest", 0x00400000, 16 * KiB },
+    /* EEPROM blocks 0-3, 16 KB each */
+    { "data-flash", 0x00800000, 64 * KiB },
+    /* CSE2 flash blocks 0 and 1, 16 KB each */
+    { "cse-flash", 0x00A00000, 32 * KiB },
+    /* Flash blocks 0-7: 2x 16 KB, 6x 64 KB */
+    { "boot-flash", 0x00F98000, 416 * KiB },
+    /* Flash blocks 8-13, 256 KB each */
+    { "code-flash", 0x01000000, 1536 * KiB },
+};
+
+/*
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map":
+ *   0x08F98000 "mirrored from 0x00F98000-0x00FFFFFF" and 0x09000000
+ *   "mirrored from 0x01000000-0x0117FFFF".
+ */
+static const S32RMirror s32r274_mirrors[] = {
+    { "boot-flash-mirror", 0x08F98000, 3, 0, 416 * KiB },
+    { "code-flash-mirror", 0x09000000, 4, 0, 1536 * KiB },
+};
+
+/*
+ * Boot locations 0-7, lowest first; the lowest valid one wins.
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map" ("boot
+ *   location 0" to "boot location 7"); p. 3373 (PDF 3383),
+ *   64.5.5.1-64.5.5.2.
+ */
+static const hwaddr s32r274_boot_locations[] = {
+    0x00F98000, 0x00F9C000, 0x00FA0000, 0x00FB0000,
+    0x01000000, 0x01040000, 0x01080000, 0x010C0000,
+};
+
+/*
+ * Modules of the S32R274 peripheral map, 16 KB each, without the
+ * non-customer ATX slot.
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "Peripheral_map".
+ */
+static const S32RRegion s32r274_unimplemented[] = {
+    { "aips_0", 0xFC000000, 16 * KiB },
+    { "xbar_0", 0xFC004000, 16 * KiB },
+    { "xbar_1", 0xFC008000, 16 * KiB },
+    { "pram_xbar", 0xFC00C000, 16 * KiB },
+    { "smpu_0", 0xFC010000, 16 * KiB },
+    { "smpu_1", 0xFC014000, 16 * KiB },
+    { "xbic_1", 0xFC018000, 16 * KiB },
+    { "xbic_0", 0xFC01C000, 16 * KiB },
+    { "pram", 0xFC020000, 16 * KiB },
+    { "xbic_2", 0xFC024000, 16 * KiB },
+    { "pcm", 0xFC028000, 16 * KiB },
+    { "pflash", 0xFC030000, 16 * KiB },
+    { "xbic_3", 0xFC034000, 16 * KiB },
+    { "sema42", 0xFC03C000, 16 * KiB },
+    { "intc_0", 0xFC040000, 16 * KiB },
+    { "xbic_4", 0xFC044000, 16 * KiB },
+    { "swt_0", 0xFC050000, 16 * KiB },
+    { "swt_1", 0xFC054000, 16 * KiB },
+    { "swt_2", 0xFC058000, 16 * KiB },
+    { "stm_0", 0xFC068000, 16 * KiB },
+    { "stm_1", 0xFC06C000, 16 * KiB },
+    { "stm_2", 0xFC070000, 16 * KiB },
+    { "cse", 0xFC074000, 16 * KiB },
+    { "tdm", 0xFC078000, 16 * KiB },
+    { "eim", 0xFC07C000, 16 * KiB },
+    { "edma", 0xFC0A0000, 16 * KiB },
+    { "enet", 0xFC0B0000, 16 * KiB },
+    { "dcl_ips_0", 0xFFC00000, 16 * KiB },
+    { "dcl_ips_1", 0xFFC08000, 16 * KiB },
+    { "mcb", 0xFFC0C000, 16 * KiB },
+    { "dcl_ips_2", 0xFFC18000, 16 * KiB },
+    { "etimer_1", 0xFFC24000, 16 * KiB },
+    { "cte", 0xFFD0C000, 16 * KiB },
+    { "spt", 0xFFD10000, 16 * KiB },
+    { "sar_adc_1", 0xFFE04000, 16 * KiB },
+    { "flexray_0", 0xFFE50000, 16 * KiB },
+    { "dspi_1", 0xFFE74000, 16 * KiB },
+    { "linflexd_1", 0xFFE90000, 16 * KiB },
+    { "flexcan_0", 0xFFEC0000, 16 * KiB },
+    { "flexcan_1", 0xFFEC4000, 16 * KiB },
+    { "dts", 0xFFF38000, 16 * KiB },
+    { "stcu2", 0xFFF44000, 16 * KiB },
+    { "jtagm", 0xFFF48000, 16 * KiB },
+    { "memu", 0xFFF50000, 16 * KiB },
+    { "crc_0", 0xFFF64000, 16 * KiB },
+    { "dmamux_0", 0xFFF6C000, 16 * KiB },
+    { "pit_1", 0xFFF80000, 16 * KiB },
+    { "pit_0", 0xFFF84000, 16 * KiB },
+    { "wkpu", 0xFFF98000, 16 * KiB },
+    { "mc_pcu_pmc", 0xFFFA0000, 16 * KiB },
+    { "mc_rgm", 0xFFFA8000, 16 * KiB },
+    { "mc_cgm", 0xFFFB0000, 16 * KiB },
+    { "mc_me", 0xFFFB8000, 16 * KiB },
+    { "siul2", 0xFFFC0000, 16 * KiB },
+    { "sipi_0", 0xFFFD0000, 16 * KiB },
+    { "sipi_0_b", 0xFFFD4000, 16 * KiB },
+    { "lfast_0", 0xFFFD8000, 16 * KiB },
+    { "c55fmc", 0xFFFE0000, 16 * KiB },
+    { "pass", 0xFFFF4000, 16 * KiB },
+    { "sscm", 0xFFFF8000, 16 * KiB },
+    { "bam", 0xFFFFC000, 16 * KiB },
+    { "aips_1", 0xF8000000, 16 * KiB },
+    { "flexpwm_0", 0xFBC00000, 16 * KiB },
+    { "ctu_0", 0xFBC10000, 16 * KiB },
+    { "etimer_2", 0xFBC28000, 16 * KiB },
+    { "wgm_0", 0xFBC44000, 16 * KiB },
+    { "sar_adc_0", 0xFBE00000, 16 * KiB },
+    { "i2c_1", 0xFBE68000, 16 * KiB },
+    { "i2c_2", 0xFBE6C000, 16 * KiB },
+    { "dspi_2", 0xFBE70000, 16 * KiB },
+    { "flexcan_2", 0xFBEC0000, 16 * KiB },
+    { "csi", 0xFBF08000, 16 * KiB },
+    { "afe", 0xFBF0C000, 16 * KiB },
+    { "fccu", 0xFBF58000, 16 * KiB },
+    { "crc_1", 0xFBF64000, 16 * KiB },
+    { "dmamux_1", 0xFBF6C000, 16 * KiB },
+    { "cgm_mapped", 0xFBFB0000, 16 * KiB },
+};
+
+/*
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map": SRAM
+ *   0x40000000-0x4017FFFF (the last 256 KB can be overlaid on flash;
+ *   the overlay is not modelled).
+ *
+ * Boot core: the DCF client dcl_soc_conf_1 holds Default_core (0: Z4,
+ * 1: Z7a), shown in SSCM_UOPS[BOOT_CORE]; its reset value 0x005F9801
+ * selects the Z4, Core_0. boot-core=1 stands for a DCF record that
+ * selects Core_1. Reference: p. 3363 (PDF 3373), Table 64-3; attachment
+ * S32R274_UTest_Memory_Map_DCF_Rev11.xlsx, sheets "Reg Bit Description"
+ * and "UTEST DCF Clients".
+ */
+static const S32RSoCInfo s32r274_info = {
+    .name = "s32r274",
+    .cores = s32r274_cores,
+    .num_cores = ARRAY_SIZE(s32r274_cores),
+    .boot_core = 0,
+    .roms = s32r274_roms,
+    .num_roms = ARRAY_SIZE(s32r274_roms),
+    .mirrors = s32r274_mirrors,
+    .num_mirrors = ARRAY_SIZE(s32r274_mirrors),
+    .sram = { "sram", 0x40000000, 1536 * KiB },
+    .boot_locations = s32r274_boot_locations,
+    .num_boot_locations = ARRAY_SIZE(s32r274_boot_locations),
+    .unimplemented = s32r274_unimplemented,
+    .num_unimplemented = ARRAY_SIZE(s32r274_unimplemented),
+};
+
 static uint32_t s32r_ldl(hwaddr addr)
 {
     return address_space_ldl_be(&address_space_memory, addr,
@@ -473,6 +646,11 @@ static const TypeInfo s32r_soc_types[] = {
         .parent        = TYPE_S32R_SOC,
         .class_init    = s32r_soc_chip_class_init,
         .class_data    = &s32r372_info,
+    }, {
+        .name          = TYPE_S32R274_SOC,
+        .parent        = TYPE_S32R_SOC,
+        .class_init    = s32r_soc_chip_class_init,
+        .class_data    = &s32r274_info,
     },
 };
 

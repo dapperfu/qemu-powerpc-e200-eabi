@@ -20,6 +20,7 @@
 #define TYPE_S32R_SOC "s32r-soc"
 OBJECT_DECLARE_TYPE(S32RSoCState, S32RSoCClass, S32R_SOC)
 
+#define TYPE_S32R274_SOC "s32r274-soc"
 #define TYPE_S32R372_SOC "s32r372-soc"
 
 #define S32R_MAX_CORES          3
