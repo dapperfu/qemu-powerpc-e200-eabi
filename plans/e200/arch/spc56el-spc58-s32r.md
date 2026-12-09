@@ -593,9 +593,13 @@ From Table 13-1 (p.276-277 (PDF 284-285)) and §13.2 (p.275 (PDF 283)):
   - Program: 0x60
   - Performance monitor: 0x70
   - System call: 0x80
-  - Debug: 0xF0, taken from the interrupt-sources attachment
-  - Source: §14.8, p.338-347 (PDF 346-355). The vectors 0x90, 0xA0 and
-    0xB0 also appear there but were not read for their exception names.
+  - Debug: 0x90
+  - Embedded floating-point data: 0xA0
+  - Embedded floating-point round: 0xB0
+  - Source: §14.8.5.1-§14.8.5.12, p.338-347 (PDF 346-355).
+  - Conflict: attachment S32R372_Interrupt_Sources.xlsx, sheet
+    "Interrupt_sources", lists Debug at 0x00F0 and has no rows for
+    0xA0/0xB0. The core chapter is taken as authoritative (A-018-7).
 - **Non-autovectored mode.** Critical and external input can instead
   use IVPR[0:15] || (IVPR[16:29] | p_voffset) || 00 (p.338, p.341).
 
@@ -774,3 +778,4 @@ None. No S32R372 errata sheet is in the reference set (A-018-4).
 | A-018-4 | S32R372 | Data sheet, safety manual, errata, core reference manual | BLOCKED | Not on hand |
 | A-018-5 | S32R372 | DMAMUX source map, FCCU fault map, DCF records | NOT ASSESSED | In xlsx attachments to S32R372RM, not read for this record |
 | A-018-6 | S32R372 | Radar blocks SPT, CTE, MIPICSI2, AFE | NOT ASSESSED | Register models not reviewed for this record |
+| A-018-7 | S32R372 | Debug interrupt offset | CONFLICTING | Core chapter §14.8.5.10 p.344 (PDF 352): 0x90; interrupt-sources attachment: 0xF0. Matrix uses 0x90 |
