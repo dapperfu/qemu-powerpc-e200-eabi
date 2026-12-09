@@ -4,16 +4,16 @@
 #
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 #
-#   make deb        build qemu-system-ppc and write powerpc-vle-qemu.deb
+#   make deb        build qemu-system-e200 and write powerpc-vle-qemu.deb
 #   make deb-clean  remove the package and its staging tree (keeps the build)
 #
 # Both work from the source tree without a configured build: "make deb"
 # configures its own build directory, $(DEB_BUILD).
 #
-# The package holds qemu-system-ppc and the firmware it loads. It installs
+# The package holds qemu-system-e200 and the firmware it loads. It installs
 # to /opt/e200-toolchain, the prefix that holds everything for the e200:
 # the powerpc-vle-llvm toolchain of the LLVM fork installs there as well.
-# The emulator is $(DEB_PREFIX)/bin/qemu-system-ppc and its firmware is in
+# The emulator is $(DEB_PREFIX)/bin/qemu-system-e200 and its firmware is in
 # $(DEB_PREFIX)/share/qemu. Apart from its copyright file the package puts
 # nothing outside the prefix, and "dpkg -r powerpc-vle-qemu" takes out its
 # own files and leaves the rest of the prefix alone.
@@ -50,7 +50,7 @@ deb:
 	mkdir -p $(deb-build)
 	cd $(deb-build) && $(deb-src)/configure \
 	  --prefix=$(DEB_PREFIX) \
-	  --target-list=ppc-softmmu \
+	  --target-list=e200-softmmu \
 	  --without-default-features \
 	  --enable-system --enable-tcg --enable-fdt \
 	  --disable-debug-tcg --enable-strip \
@@ -67,7 +67,7 @@ deb:
 	mkdir -p $(deb-build)/deb-shlibdeps/debian $(deb-stage)/DEBIAN
 	touch $(deb-build)/deb-shlibdeps/debian/control
 	depends=$$(cd $(deb-build)/deb-shlibdeps && \
-	    dpkg-shlibdeps -O -e$(deb-stage)$(DEB_PREFIX)/bin/qemu-system-ppc \
+	    dpkg-shlibdeps -O -e$(deb-stage)$(DEB_PREFIX)/bin/qemu-system-e200 \
 	    | sed -n 's/^shlibs:Depends=//p') && \
 	{ echo "Package: $(DEB_NAME)"; \
 	  echo "Version: $(DEB_VERSION)"; \
@@ -79,10 +79,10 @@ deb:
 	  echo "Priority: optional"; \
 	  echo "Homepage: https://www.qemu.org/"; \
 	  echo "Description: QEMU for PowerPC e200 cores with VLE"; \
-	  echo " qemu-system-ppc with the NXP e200 cores, the VLE, SPE and"; \
+	  echo " qemu-system-e200 with the NXP e200 cores, the VLE, SPE and"; \
 	  echo " EFPU2 instruction sets and the devkit-mpc5744p machine for"; \
 	  echo " the DEVKIT-MPC5744P board. Installed in $(DEB_PREFIX);"; \
-	  echo " the emulator is $(DEB_PREFIX)/bin/qemu-system-ppc."; \
+	  echo " the emulator is $(DEB_PREFIX)/bin/qemu-system-e200."; \
 	} > $(deb-stage)/DEBIAN/control
 	# xz: read by every dpkg, unlike the zstd default of newer Ubuntu.
 	dpkg-deb --root-owner-group -Zxz --build $(deb-stage) $(DEB_OUT)

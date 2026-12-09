@@ -4,7 +4,7 @@
 # Build needs clang and ld.lld with e200 support (the LLVM e200 fork):
 #   make -C tests/e200 LLVM_TOOLCHAIN_DIR=/path/to/llvm-project/build-e200
 # Run:
-#   make -C tests/e200 check QEMU=build-e200/qemu-system-ppc
+#   make -C tests/e200 check QEMU=build-e200/qemu-system-e200
 #
 # `check` runs every test image on every listed CPU and fails if any run
 # exits non-zero. Each run's serial output goes to build/<image>-<cpu>.log.
@@ -43,7 +43,7 @@ LLVM_TOOLCHAIN_DIR ?=
 LLVM_BIN := $(if $(LLVM_TOOLCHAIN_DIR),$(LLVM_TOOLCHAIN_DIR)/bin/,)
 CC := $(LLVM_BIN)clang
 
-QEMU ?= $(SRC_DIR)../../build-e200/qemu-system-ppc
+QEMU ?= $(SRC_DIR)../../build-e200/qemu-system-e200
 TIMEOUT ?= 60
 
 # Book E (fixed-length). Exact -mcpu; suppress missing-multilib (family

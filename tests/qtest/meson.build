@@ -190,6 +190,10 @@ qtests_ppc = \
   (config_all_devices.has_key('CONFIG_ISA_TESTDEV') ? ['endianness-test'] : []) +            \
   (config_all_accel.has_key('CONFIG_TCG') ? ['prom-env-test'] : []) +                              \
   (config_all_accel.has_key('CONFIG_TCG') ? ['boot-serial-test'] : []) +                           \
+  ['boot-order-test']
+
+# e200 fork: the e200 boards are in qemu-system-e200
+qtests_e200 = \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5744P') ?                                          \
     ['mpc5744p-swt-test', 'mpc5744p-linflexd-test', 'mpc5744p-boot-test',                        \
      'mpc5744p-intc-test', 'mpc5744p-pit-test', 'mpc5744p-flexcan-test',                           \
@@ -197,8 +201,7 @@ qtests_ppc = \
      'devkit-mpc5744p-sil-test', 'mpc5744p-flexpwm-test',                                     \
      'mpc5744p-dspi-test', 'devkit-mpc5744p-bus-test'] : []) +                                    \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
-    ['devkit-mpc5748g-test'] : []) +                                                               \
-  ['boot-order-test']
+    ['devkit-mpc5748g-test'] : [])
 
 qtests_ppc64 = \
   qtests_ppc + \

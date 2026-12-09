@@ -168,10 +168,16 @@ static void test_query_target(void)
 {
     QTestState *qts = qtest_init(common_args);
     QDict *target;
+    const char *arch = qtest_get_arch();
+
+    /* e200 fork: qemu-system-e200 is built from the ppc target */
+    if (g_str_equal(arch, "e200")) {
+        arch = "ppc";
+    }
 
     target = qtest_qmp_assert_success_ref(qts,
                                           "{ 'execute': 'query-target' }");
-    g_assert_cmpstr(qdict_get_try_str(target, "arch"), ==, qtest_get_arch());
+    g_assert_cmpstr(qdict_get_try_str(target, "arch"), ==, arch);
     qobject_unref(target);
     qtest_quit(qts);
 }

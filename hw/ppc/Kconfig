@@ -151,7 +151,7 @@ config MAC_NEWWORLD
 config E200_TEST
     bool
     default y
-    depends on PPC
+    depends on E200
     select SERIAL_MM
     select E200_TESTDEV
 
@@ -174,7 +174,7 @@ config MPC5744P_SOC
 config DEVKIT_MPC5744P
     bool
     default y
-    depends on PPC
+    depends on E200
     select MPC5744P_SOC
     select LED
     select E200_SIL
@@ -198,7 +198,7 @@ config MPC5748G_SOC
 config DEVKIT_MPC5748G
     bool
     default y
-    depends on PPC
+    depends on E200
     select MPC5748G_SOC
     select E200_SIL
     select E200_BOARD
