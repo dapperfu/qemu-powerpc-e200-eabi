@@ -199,7 +199,7 @@ qtests_ppc = \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
     ['devkit-mpc5748g-test'] : []) +                                                               \
   (config_all_devices.has_key('CONFIG_S32R') ?                                                    \
-    ['s32r-boot-test'] : []) +                                                                     \
+    ['s32r-boot-test', 's32r-mc-me-test'] : []) +                                                  \
   ['boot-order-test']
 
 qtests_ppc64 = \

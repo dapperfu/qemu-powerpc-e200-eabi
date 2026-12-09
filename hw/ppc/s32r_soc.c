@@ -20,11 +20,16 @@
  *     core table). Without a valid RCHW, with -kernel the boot core starts
  *     at the ELF entry point (an emulator convenience); otherwise every
  *     core stays halted, where the chip would run the BAM.
- *   - Every peripheral is an unimplemented-device slot. The S32R modules
- *     share names with those of the MPC5744P and MPC5748G, but their
- *     register layouts have not been checked against those models, so
- *     none of them is reused. In particular MC_ME is a slot, so the boot
- *     core cannot start another core yet.
+ *   - MC_ME (hw/misc/s32r_mc_me.c) starts, freezes and resumes the cores
+ *     at each mode change, as its CCTLn and CADDRn say. The boot leaves
+ *     it as the reset sequence would: the boot core running, the others
+ *     off. Each core's request to the CPU is applied on that CPU's own
+ *     thread. The SoC properties "coreN-running", "coreN-start" and
+ *     "coreN-starts" say what MC_ME last did with core N.
+ *   - Every other peripheral is an unimplemented-device slot. The S32R
+ *     modules share names with those of the MPC5744P and MPC5748G, but
+ *     their register layouts have not been checked against those models,
+ *     so none of them is reused.
  *
  * Not modelled: the BAM and serial boot, DCF records, secure boot (CSE),
  * the overlay of flash with SRAM, ECC, and the cores' MPU (the CPU model
@@ -45,6 +50,7 @@
 #include "hw/ppc/s32r_soc.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
+#include "system/cpus.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
 
@@ -60,16 +66,26 @@
 #define RCHW_START      4
 
 /*
+ * MC_ME, at the same address on both chips.
+ * Reference: S32R274RM Rev. 5.1 (2021-06), attachment
+ *   S32R274_Memory_map_Rev15.xlsx, sheet "Peripheral_map" ("Mode Entry
+ *   Module (MC_ME)"); S32R372RM Rev. 3.2 (2018-11), attachment
+ *   S32R372_memory_map.xlsx, sheet "Peripheral Memory Map".
+ */
+#define S32R_MC_ME_BASE 0xFFFB8000
+
+/*
  * S32R372: two e200z7260n3, Core_1 (z7a) and Core_2 (z7b), each with
  * 64 KB of DMEM. There is no Core_0 and no checker core.
  * Reference: S32R372RM Rev. 3.2 (2018-11), p. 275 (PDF 283), 13.1;
  *   p. 277 (PDF 285), Table 13-1; DMEM bases from the attachment
  *   S32R372_memory_map.xlsx, sheet "NVM-Overlay, RAM & Local Memory"
- *   ("D-MEM CPU").
+ *   ("D-MEM CPU"); MC_ME cores from p. 2448-2452 (PDF 2456-2460),
+ *   57.3.49-57.3.52 (CCTL2/CADDR2 z7a, CCTL3/CADDR3 z7b).
  */
 static const S32RCore s32r372_cores[] = {
-    { "Core_1 (z7a)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50810000 },
-    { "Core_2 (z7b)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50820000 },
+    { "Core_1 (z7a)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50810000, 2 },
+    { "Core_2 (z7b)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50820000, 3 },
 };
 
 /*
@@ -180,7 +196,6 @@ static const S32RRegion s32r372_unimplemented[] = {
     { "mc_pcu_pmc", 0xFFFA0000, 16 * KiB },
     { "mc_rgm", 0xFFFA8000, 16 * KiB },
     { "mc_cgm", 0xFFFB0000, 16 * KiB },
-    { "mc_me", 0xFFFB8000, 16 * KiB },
     { "siul2", 0xFFFC0000, 16 * KiB },
     { "c55fmc", 0xFFFE0000, 16 * KiB },
     { "pass", 0xFFFF4000, 16 * KiB },
@@ -225,12 +240,13 @@ static const S32RSoCInfo s32r372_info = {
  * Reference: S32R274RM Rev. 5.1 (2021-06), p. 337 (PDF 347), 14.1;
  *   p. 346 (PDF 356), 14.15; DMEM bases from the attachment
  *   S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map"
- *   ("D-MEM core_0/1/2").
+ *   ("D-MEM core_0/1/2"); MC_ME cores from p. 3508-3509 (PDF
+ *   3518-3519), 67.3.55 (S_CORE1 z4a, S_CORE2 z7a, S_CORE3 z7b).
  */
 static const S32RCore s32r274_cores[] = {
-    { "Core_0 (z4a)", POWERPC_CPU_TYPE_NAME("e200z4201n3"), 0x50800000 },
-    { "Core_1 (z7a)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50810000 },
-    { "Core_2 (z7b)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50820000 },
+    { "Core_0 (z4a)", POWERPC_CPU_TYPE_NAME("e200z4201n3"), 0x50800000, 1 },
+    { "Core_1 (z7a)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50810000, 2 },
+    { "Core_2 (z7b)", POWERPC_CPU_TYPE_NAME("e200z7260n3"), 0x50820000, 3 },
 };
 
 /*
@@ -333,7 +349,6 @@ static const S32RRegion s32r274_unimplemented[] = {
     { "mc_pcu_pmc", 0xFFFA0000, 16 * KiB },
     { "mc_rgm", 0xFFFA8000, 16 * KiB },
     { "mc_cgm", 0xFFFB0000, 16 * KiB },
-    { "mc_me", 0xFFFB8000, 16 * KiB },
     { "siul2", 0xFFFC0000, 16 * KiB },
     { "sipi_0", 0xFFFD0000, 16 * KiB },
     { "sipi_0_b", 0xFFFD4000, 16 * KiB },
@@ -395,6 +410,67 @@ static uint32_t s32r_ldl(hwaddr addr)
                                 MEMTXATTRS_UNSPECIFIED, NULL);
 }
 
+static int s32r_core_of_mc_me(S32RSoCState *s, unsigned mc_me_index)
+{
+    const S32RSoCInfo *info = S32R_SOC_GET_CLASS(s)->info;
+    int i;
+
+    for (i = 0; i < info->num_cores; i++) {
+        if (info->cores[i].mc_me_core == mc_me_index + 1) {
+            return i;
+        }
+    }
+    g_assert_not_reached();
+}
+
+static void s32r_core_apply(S32RSoCState *s, int core, bool run, bool start,
+                            uint32_t addr)
+{
+    CPUState *cs = CPU(s->cpu[core]);
+
+    if (start) {
+        cpu_reset(cs);
+        s->cpu[core]->env.nip = addr;
+    }
+    cs->halted = !run;
+}
+
+typedef struct {
+    S32RSoCState *s;
+    int core;
+    bool run;
+    bool start;
+    uint32_t addr;
+} S32RCoreWork;
+
+static void s32r_core_work(CPUState *cs, run_on_cpu_data data)
+{
+    S32RCoreWork *w = data.host_ptr;
+
+    s32r_core_apply(w->s, w->core, w->run, w->start, w->addr);
+    g_free(w);
+}
+
+/* MC_ME's request for one core at the end of a mode change */
+static void s32r_core_control(void *opaque, unsigned mc_me_index, bool run,
+                              bool start, uint32_t addr)
+{
+    S32RSoCState *s = opaque;
+    int core = s32r_core_of_mc_me(s, mc_me_index);
+    S32RCoreWork *w;
+
+    s->core_on[core] = run;
+    if (start) {
+        s->core_start[core] = addr;
+        s->core_starts[core]++;
+    }
+    /* From a running core: the target core changes on its own thread */
+    w = g_new(S32RCoreWork, 1);
+    *w = (S32RCoreWork) { s, core, run, start, addr };
+    async_run_on_cpu(CPU(s->cpu[core]), s32r_core_work,
+                     RUN_ON_CPU_HOST_PTR(w));
+}
+
 static void s32r_soc_boot(S32RSoCState *s)
 {
     const S32RSoCInfo *info = S32R_SOC_GET_CLASS(s)->info;
@@ -410,6 +486,9 @@ static void s32r_soc_boot(S32RSoCState *s)
     for (i = 0; i < info->num_cores; i++) {
         cpu_reset(CPU(s->cpu[i]));
         CPU(s->cpu[i])->halted = 1;
+        s->core_on[i] = false;
+        s->core_start[i] = 0;
+        s->core_starts[i] = 0;
     }
 
     for (i = 0; i < info->num_boot_locations; i++) {
@@ -446,6 +525,10 @@ static void s32r_soc_boot(S32RSoCState *s)
     cs = CPU(s->cpu[s->boot_core]);
     s->cpu[s->boot_core]->env.nip = start;
     cs->halted = 0;
+    s->core_on[s->boot_core] = true;
+    s->core_start[s->boot_core] = start;
+    s->core_starts[s->boot_core] = 1;
+    s32r_mc_me_boot(&s->mc_me, core->mc_me_core - 1, start);
     s->booted = true;
     s->boot_address = start;
     s->boot_vle = vle;
@@ -467,10 +550,25 @@ static void s32r_soc_reset_exit(Object *obj, ResetType type)
 static void s32r_get_core_running(Object *obj, Visitor *v, const char *name,
                                   void *opaque, Error **errp)
 {
-    S32RSoCState *s = S32R_SOC(obj);
-    bool on = !CPU(s->cpu[(uintptr_t)opaque])->halted;
+    bool on = S32R_SOC(obj)->core_on[(uintptr_t)opaque];
 
     visit_type_bool(v, name, &on, errp);
+}
+
+static void s32r_get_core_start(Object *obj, Visitor *v, const char *name,
+                                void *opaque, Error **errp)
+{
+    uint32_t addr = S32R_SOC(obj)->core_start[(uintptr_t)opaque];
+
+    visit_type_uint32(v, name, &addr, errp);
+}
+
+static void s32r_get_core_starts(Object *obj, Visitor *v, const char *name,
+                                 void *opaque, Error **errp)
+{
+    uint32_t n = S32R_SOC(obj)->core_starts[(uintptr_t)opaque];
+
+    visit_type_uint32(v, name, &n, errp);
 }
 
 static bool s32r_get_booted(Object *obj, Error **errp)
@@ -498,6 +596,7 @@ static void s32r_soc_init(Object *obj)
 
     s->kernel_entry = S32R_NO_KERNEL_ENTRY;
     s->boot_core = info->boot_core;
+    object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_S32R_MC_ME);
 }
 
 static bool s32r_soc_realize_cpus(S32RSoCState *s, Error **errp)
@@ -509,6 +608,8 @@ static bool s32r_soc_realize_cpus(S32RSoCState *s, Error **errp)
     for (i = 0; i < info->num_cores; i++) {
         g_autofree char *name = g_strdup_printf("cpu%d", i);
         g_autofree char *run = g_strdup_printf("core%d-running", i);
+        g_autofree char *start = g_strdup_printf("core%d-start", i);
+        g_autofree char *starts = g_strdup_printf("core%d-starts", i);
         Object *cpuobj = object_new(info->cores[i].cpu_type);
 
         object_property_add_child(obj, name, cpuobj);
@@ -523,6 +624,16 @@ static bool s32r_soc_realize_cpus(S32RSoCState *s, Error **errp)
                             (void *)(uintptr_t)i);
         object_property_set_description(obj, run,
             "Whether this core runs (read-only)");
+        object_property_add(obj, start, "uint32", &uint32_type_info,
+                            s32r_get_core_start, NULL, NULL,
+                            (void *)(uintptr_t)i);
+        object_property_set_description(obj, start,
+            "Address this core last started at (read-only)");
+        object_property_add(obj, starts, "uint32", &uint32_type_info,
+                            s32r_get_core_starts, NULL, NULL,
+                            (void *)(uintptr_t)i);
+        object_property_set_description(obj, starts,
+            "How often this core started since reset (read-only)");
     }
     return true;
 }
@@ -547,6 +658,7 @@ static void s32r_soc_realize(DeviceState *dev, Error **errp)
     S32RSoCState *s = S32R_SOC(dev);
     const S32RSoCInfo *info = S32R_SOC_GET_CLASS(s)->info;
     MemoryRegion *sysmem = get_system_memory();
+    uint32_t mc_me_mask = 0;
     int i;
 
     if (s->boot_core >= info->num_cores) {
@@ -589,6 +701,17 @@ static void s32r_soc_realize(DeviceState *dev, Error **errp)
         memory_region_add_subregion(sysmem, info->cores[i].dmem_base,
                                     &s->dmem[i]);
     }
+
+    for (i = 0; i < info->num_cores; i++) {
+        mc_me_mask |= BIT(info->cores[i].mc_me_core - 1);
+    }
+    if (!object_property_set_uint(OBJECT(&s->mc_me), "core-mask",
+                                  mc_me_mask, errp) ||
+        !sysbus_realize(SYS_BUS_DEVICE(&s->mc_me), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->mc_me), 0, S32R_MC_ME_BASE);
+    s32r_mc_me_set_core_control(&s->mc_me, s32r_core_control, s);
 
     for (i = 0; i < info->num_unimplemented; i++) {
         const S32RRegion *r = &info->unimplemented[i];

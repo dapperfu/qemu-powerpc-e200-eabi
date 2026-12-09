@@ -14,6 +14,7 @@
 #define HW_PPC_S32R_SOC_H
 
 #include "hw/core/sysbus.h"
+#include "hw/misc/s32r_mc_me.h"
 #include "target/ppc/cpu-qom.h"
 #include "qom/object.h"
 
@@ -47,6 +48,7 @@ typedef struct S32RCore {
     const char *name;   /* manual name, for messages */
     const char *cpu_type;
     hwaddr dmem_base;   /* local data memory, S32R_DMEM_SIZE */
+    int mc_me_core;     /* MC_ME core number, CCTLn and CADDRn */
 } S32RCore;
 
 typedef struct S32RSoCInfo {
@@ -85,6 +87,8 @@ struct S32RSoCState {
      */
     uint64_t kernel_entry;
 
+    S32RMCMEState mc_me;
+
     PowerPCCPU *cpu[S32R_MAX_CORES];
     MemoryRegion rom[S32R_MAX_ROMS];
     MemoryRegion mirror[S32R_MAX_MIRRORS];
@@ -95,6 +99,11 @@ struct S32RSoCState {
     bool booted;
     uint32_t boot_address;
     bool boot_vle;
+
+    /* What MC_ME last did with each core, read through QOM */
+    bool core_on[S32R_MAX_CORES];
+    uint32_t core_start[S32R_MAX_CORES];
+    uint32_t core_starts[S32R_MAX_CORES];
 };
 
 #endif
