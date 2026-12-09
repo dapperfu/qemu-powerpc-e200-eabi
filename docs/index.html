@@ -471,12 +471,12 @@
 <pre><code>git clone -b e200-vle-mpc5744p https://github.com/dapperfu/qemu.git
 cd qemu
 mkdir build-e200 &amp;&amp; cd build-e200
-../configure --target-list=ppc-softmmu
+../configure --target-list=e200-softmmu
 make -j$(nproc)</code></pre>
       </div>
       <div class="col-lg-6">
         <h3 class="h6 text-body-secondary">Run a firmware image</h3>
-<pre><code>./qemu-system-ppc -M devkit-mpc5744p \
+<pre><code>./qemu-system-e200 -M devkit-mpc5744p \
     -display none -monitor none \
     -serial stdio \
     -kernel firmware.elf</code></pre>

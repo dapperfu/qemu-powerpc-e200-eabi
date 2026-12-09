@@ -23,7 +23,7 @@ Starting it
 
 ::
 
-  qemu-system-ppc -M devkit-mpc5744p -serial stdio -kernel firmware.elf
+  qemu-system-e200 -M devkit-mpc5744p -serial stdio -kernel firmware.elf
 
 The default core is e200z4251n3, the DEVKIT's core; ``-cpu e200z446n3``
 and ``-cpu e200z760n3`` run the same SoC with a core that also executes

@@ -228,7 +228,7 @@ The log needs none of that. Either endpoint can be left off.
 On the DEVKIT-MPC5744P machine the three FlexCAN controllers use the
 ``canbus0``, ``canbus1`` and ``canbus2`` properties::
 
-    qemu-system-ppc -M devkit-mpc5744p,canbus0=canbus0 \
+    qemu-system-e200 -M devkit-mpc5744p,canbus0=canbus0 \
       -object can-bus,id=canbus0 \
       -object can-host-socketcan,id=canhost0,if=vcan0,canbus=canbus0 \
       -object can-host-candump,id=canlog0,file=vcan0.log,if=vcan0,canbus=canbus0 \

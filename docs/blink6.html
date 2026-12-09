@@ -175,7 +175,7 @@
   <a href="system/ppc/e200-sil.rst"><code>docs/system/ppc/e200-sil.rst</code></a>.
   Image: <code>Blink6.elf</code> from
   <code>examples/basics/Blink6</code> of the DEVKIT-MPC5744P examples.
-  Emulator: <code>build-e200-release/qemu-system-ppc</code>.
+  Emulator: <code>build-e200-release/qemu-system-e200</code>.
 </p>
 
 <nav class="toc">
@@ -301,7 +301,7 @@ static void blink_task(void *arg)
 
 <h3>Real time</h3>
 <p>No <code>-icount</code>. <code>QEMU_CLOCK_VIRTUAL</code> follows the host.</p>
-<pre><code>qemu-system-ppc -M devkit-mpc5744p,sil=sil \
+<pre><code>qemu-system-e200 -M devkit-mpc5744p,sil=sil \
     -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off \
     -display none -monitor none -serial none \
     -kernel Blink6.elf</code></pre>
@@ -318,7 +318,7 @@ static void blink_task(void *arg)
   match the host. 2.500&nbsp;s of virtual time took 0.087&nbsp;s of host
   time, about 29 times real time.
 </p>
-<pre><code>qemu-system-ppc -M devkit-mpc5744p,sil=sil \
+<pre><code>qemu-system-e200 -M devkit-mpc5744p,sil=sil \
     -icount shift=7,sleep=off \
     -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off \
     -display none -monitor none -serial none \
@@ -334,7 +334,7 @@ static void blink_task(void *arg)
   stays stopped until <code>CONTINUE</code>. One thousand six hundred
   steps ended at exactly 1.600000000&nbsp;s, the time that was asked for.
 </p>
-<pre><code>qemu-system-ppc -M devkit-mpc5744p,sil=sil,sil-strict=on \
+<pre><code>qemu-system-e200 -M devkit-mpc5744p,sil=sil,sil-strict=on \
     -icount shift=4,sleep=off \
     -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off \
     -display none -monitor none -serial none \
