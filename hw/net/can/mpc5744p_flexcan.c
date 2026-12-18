@@ -17,18 +17,32 @@
  *     CAN_CTRL2, 64 message buffers at 0x80, CAN_RXIMR0-63 at 0x880;
  *   - transmission (37.4.2): CODE 0b1100 written to a buffer sends the
  *     frame; the buffer goes to 0b1000 and its flag is set;
- *   - reception (37.4.4): a frame goes to the first matching buffer with
- *     CODE 0b0100 (empty), else to the first matching one that is full or
- *     overrun, which becomes overrun; a buffer written by the frame gets
- *     CODE 0b0010 (or 0b0110), the time stamp and its flag. The mask is
- *     CAN_RXIMRn with MCR[IRMQ] = 1, else CAN_RX14MASK, CAN_RX15MASK or
- *     CAN_RXMGMASK;
+ *   - reception (37.4.4): a frame goes to the first matching buffer that
+ *     is free to receive, else to the last matching one, or with
+ *     MCR[IRMQ] = 0 to the first matching one either way; it gets CODE
+ *     0b0010 (full) if the buffer was free, else 0b0110 (overrun), the
+ *     time stamp and its flag. The mask is CAN_RXIMRn with MCR[IRMQ] = 1,
+ *     else CAN_RX14MASK, CAN_RX15MASK or CAN_RXMGMASK;
+ *   - buffer locking (MPC5607BRM 25.5.6, 25.5.7.3, Table 25-5; MCR[BCC]
+ *     there is MCR[IRMQ]): reading the C/S word of a full or overrun
+ *     buffer (any receive buffer with MCR[IRMQ] = 0) locks it, and
+ *     reading CAN_TIMER or another buffer's C/S word unlocks it. A buffer
+ *     is free to receive when empty, or full or overrun and read and
+ *     unlocked since its frame came: the guest needs no write to take a
+ *     frame. A frame for a locked buffer waits until it is unlocked; one
+ *     more overwrites it unseen. A C/S write to the locked buffer
+ *     unlocks it and loses that frame (deactivation, 25.5.7.2);
  *   - self reception unless MCR[SRXDIS] = 1.
- * A frame is on the bus as soon as it is written: there is no arbitration,
- * no bit timing and no error. The free running timer counts bits at a
- * nominal 500 kbit/s.
- * Not modelled: the Rx FIFO (MCR[RFEN]), remote frame replies, buffer
- * locking, abort (MCR[AEN]), error and bus-off states, listen-only and
+ * A frame sent is on the bus as soon as it is written: there is no
+ * arbitration and no error. Frames from the bus backend, which hands them
+ * over as fast as the host makes them, are received one after another at
+ * the bus's rate, each when its last bit would have passed (data frames of
+ * 47 + 8 * DLC bits, 67 + 8 * DLC extended, without stuffing), so that the
+ * guest has a frame's time to take each from its buffer as on a real bus.
+ * The bit rate, for that and for the free running timer, is a nominal
+ * 500 kbit/s.
+ * Not modelled: the Rx FIFO (MCR[RFEN]), remote frame replies, abort
+ * (MCR[AEN]), error and bus-off states, listen-only and
  * loop-back modes, the ECC registers.
  *
  * Pins (MPC5744PRM 45.2, 16.2.11, 16.2.12, Tables 4-7 and 4-9): frames
@@ -162,8 +176,10 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
     bool ext = f->can_id & QEMU_CAN_EFF_FLAG;
     uint32_t id = ext ? f->can_id & QEMU_CAN_EFF_MASK
                       : (f->can_id & QEMU_CAN_SFF_MASK) << ID_STD_SHIFT;
+    bool queue = s->regs[R(A_MCR)] & MCR_IRMQ;
     int nmb = fc_num_mb(s);
     int target = -1;
+    bool avail = false;
     uint32_t *mb;
     uint32_t code;
     int dlc = MIN(f->can_dlc, 8);
@@ -181,7 +197,7 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
         if (!!(mb[0] & CS_IDE) != ext) {
             continue;
         }
-        if (s->regs[R(A_MCR)] & MCR_IRMQ) {
+        if (queue) {
             mask = s->regs[R(A_RXIMR) + i];
         } else if (i == 14) {
             mask = s->regs[R(A_RX14MASK)];
@@ -194,21 +210,29 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
         if ((mb[1] ^ id) & mask) {
             continue;
         }
-        if (code == CODE_RX_EMPTY) {
-            target = i;
+        target = i;
+        avail = i != s->locked &&
+               (code == CODE_RX_EMPTY || (s->serviced & BIT_ULL(i)));
+        if (avail || !queue) {
             break;
-        }
-        if (target < 0) {
-            target = i;
         }
     }
     if (target < 0) {
         return false;
     }
+    if (target == s->locked) {
+        s->smb = *f;
+        s->smb_skip = skip;
+        s->smb_full = true;
+        return true;
+    }
 
     mb = fc_mb(s, target);
-    code = (mb[0] & CS_CODE_MASK) >> CS_CODE_SHIFT;
-    code = code == CODE_RX_EMPTY ? CODE_RX_FULL : CODE_RX_OVERRUN;
+    if (!avail) {
+        trace_mpc5744p_flexcan_rx_overrun(target, f->can_id, mb[1]);
+    }
+    code = avail ? CODE_RX_FULL : CODE_RX_OVERRUN;
+    s->serviced &= ~BIT_ULL(target);
     mb[0] = (code << CS_CODE_SHIFT) | (ext ? CS_IDE | CS_SRR : 0) |
             (f->can_id & QEMU_CAN_RTR_FLAG ? CS_RTR : 0) |
             (dlc << CS_DLC_SHIFT) | fc_timer(s);
@@ -218,6 +242,87 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
     fc_set_flag(s, target);
     trace_mpc5744p_flexcan_rx(target, f->can_id, dlc);
     return true;
+}
+
+/*
+ * The guest read buffer n's C/S word (n < 0: CAN_TIMER): unlock the
+ * buffer locked before, which has been serviced, and lock n.
+ */
+static void fc_lock(MPC5744PFlexCANState *s, int n)
+{
+    int was = s->locked;
+    uint32_t code;
+
+    if (was == n) {
+        return;
+    }
+    s->locked = -1;
+    if (n >= 0) {
+        code = (fc_mb(s, n)[0] & CS_CODE_MASK) >> CS_CODE_SHIFT;
+        if (code == CODE_RX_FULL || code == CODE_RX_OVERRUN ||
+            (code == CODE_RX_EMPTY && !(s->regs[R(A_MCR)] & MCR_IRMQ))) {
+            s->locked = n;
+        }
+    }
+    if (was < 0) {
+        return;
+    }
+    s->serviced |= BIT_ULL(was);
+    if (s->smb_full) {
+        s->smb_full = false;
+        if (fc_running(s)) {
+            fc_rx(s, &s->smb, s->smb_skip);
+            fc_update_irq(s);
+        }
+    }
+}
+
+/* How long f takes on the bus, in QEMU_CLOCK_VIRTUAL ns */
+static int64_t fc_frame_ns(const qemu_can_frame *f)
+{
+    int bits = (f->can_id & QEMU_CAN_EFF_FLAG ? 67 : 47) +
+               (f->can_id & QEMU_CAN_RTR_FLAG ? 0 : 8 * MIN(f->can_dlc, 8));
+
+    return muldiv64(bits, NANOSECONDS_PER_SECOND, TIMER_HZ);
+}
+
+static void fc_bus_schedule(MPC5744PFlexCANState *s)
+{
+    const qemu_can_frame *f;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (!s->rx_len || timer_pending(s->bus_timer)) {
+        return;
+    }
+    f = &s->rx_queue[s->rx_head];
+    s->bus_free = MAX(s->bus_free, now) + fc_frame_ns(f);
+    timer_mod(s->bus_timer, s->bus_free);
+}
+
+/* The frame at the head of the queue has passed: receive it */
+static void fc_bus_timer(void *opaque)
+{
+    MPC5744PFlexCANState *s = opaque;
+    qemu_can_frame f = s->rx_queue[s->rx_head];
+
+    s->rx_head = (s->rx_head + 1) % MPC5744P_FLEXCAN_RX_QUEUE;
+    s->rx_len--;
+    /* A module that left the bus meanwhile, or lost CAN Rx, misses it */
+    if (fc_running(s) && s->rx_routed) {
+        fc_rx(s, &f, -1);
+        fc_update_irq(s);
+    }
+    fc_bus_schedule(s);
+}
+
+static void fc_bus_flush(MPC5744PFlexCANState *s)
+{
+    s->rx_head = 0;
+    s->rx_len = 0;
+    s->bus_free = 0;
+    if (s->bus_timer) {
+        timer_del(s->bus_timer);
+    }
 }
 
 static void fc_tx(MPC5744PFlexCANState *s, int n)
@@ -282,6 +387,9 @@ static void fc_soft_reset(MPC5744PFlexCANState *s)
     s->regs[R(A_IMASK2)] = 0;
     s->regs[R(A_IFLAG1)] = 0;
     s->regs[R(A_IFLAG2)] = 0;
+    fc_bus_flush(s);
+    s->locked = -1;
+    s->smb_full = false;
 }
 
 static void fc_write_mcr(MPC5744PFlexCANState *s, uint32_t val)
@@ -337,6 +445,21 @@ static void fc_write32(MPC5744PFlexCANState *s, hwaddr addr, uint32_t val)
         s->regs[R(addr)] &= ~val;
         break;
     default:
+        if (addr >= A_MB && addr < A_MB_END && (addr & 0xc) == 0) {
+            uint32_t was = (s->regs[R(addr)] & CS_CODE_MASK) >> CS_CODE_SHIFT;
+
+            int n = (addr - A_MB) / 16;
+
+            if ((was == CODE_RX_FULL || was == CODE_RX_OVERRUN) &&
+                (val & CS_CODE_MASK) >> CS_CODE_SHIFT == CODE_RX_EMPTY) {
+                trace_mpc5744p_flexcan_mb_freed(n, was == CODE_RX_OVERRUN);
+            }
+            s->serviced &= ~BIT_ULL(n);
+            if (n == s->locked) {
+                s->locked = -1;
+                s->smb_full = false;
+            }
+        }
         s->regs[R(addr)] = val;
         if (addr >= A_MB && addr < A_MB_END && (addr & 0xc) == 0 &&
             (val & CS_CODE_MASK) >> CS_CODE_SHIFT == CODE_TX_DATA) {
@@ -356,9 +479,16 @@ static bool fc_is_w1c(hwaddr addr)
 static uint64_t fc_read(void *opaque, hwaddr addr, unsigned size)
 {
     MPC5744PFlexCANState *s = opaque;
-    uint32_t val = fc_read32(s, addr & ~3);
+    hwaddr reg = addr & ~3;
+    uint32_t val = fc_read32(s, reg);
     unsigned shift = 8 * (4 - size - (addr & 3));
 
+    /* After the value: a read that locks shows the buffer as it was */
+    if (reg == A_TIMER) {
+        fc_lock(s, -1);
+    } else if (reg >= A_MB && reg < A_MB_END && (reg & 0xc) == 0) {
+        fc_lock(s, (reg - A_MB) / 16);
+    }
     return (val >> shift) & MAKE_64BIT_MASK(0, 8 * size);
 }
 
@@ -418,9 +548,16 @@ static ssize_t fc_receive(CanBusClientState *client,
             frames[i].flags & QEMU_CAN_FRMF_TYPE_FD) {
             continue;
         }
-        fc_rx(s, &frames[i], -1);
+        if (s->rx_len == MPC5744P_FLEXCAN_RX_QUEUE) {
+            /* More than the bus could carry meanwhile: the newest is lost */
+            trace_mpc5744p_flexcan_rx_lost(frames[i].can_id);
+            continue;
+        }
+        s->rx_queue[(s->rx_head + s->rx_len) % MPC5744P_FLEXCAN_RX_QUEUE] =
+            frames[i];
+        s->rx_len++;
     }
-    fc_update_irq(s);
+    fc_bus_schedule(s);
     return frames_cnt;
 }
 
@@ -435,6 +572,10 @@ static void fc_reset(DeviceState *dev)
 
     memset(s->regs, 0, sizeof(s->regs));
     s->regs[R(A_MCR)] = MCR_RESET;
+    fc_bus_flush(s);
+    s->locked = -1;
+    s->serviced = 0;
+    s->smb_full = false;
     /* The global masks reset to all ones: every identifier bit compares */
     s->regs[R(A_RXMGMASK)] = 0xffffffffu;
     s->regs[R(A_RX14MASK)] = 0xffffffffu;
@@ -487,6 +628,7 @@ static void fc_realize(DeviceState *dev, Error **errp)
 {
     MPC5744PFlexCANState *s = MPC5744P_FLEXCAN(dev);
 
+    s->bus_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, fc_bus_timer, s);
     if (s->canbus) {
         s->bus_client.info = &fc_bus_client_info;
         if (can_bus_insert_client(s->canbus, &s->bus_client) < 0) {
@@ -496,10 +638,105 @@ static void fc_realize(DeviceState *dev, Error **errp)
     }
 }
 
+static const VMStateDescription vmstate_fc_frame = {
+    .name = TYPE_MPC5744P_FLEXCAN "/frame",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32(can_id, qemu_can_frame),
+        VMSTATE_UINT8(can_dlc, qemu_can_frame),
+        VMSTATE_UINT8(flags, qemu_can_frame),
+        VMSTATE_UINT8_SUB_ARRAY(data, qemu_can_frame, 0, 8),  /* not CAN FD */
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static bool fc_bus_needed(void *opaque)
+{
+    MPC5744PFlexCANState *s = opaque;
+
+    return s->rx_len > 0;
+}
+
+static int fc_bus_post_load(void *opaque, int version_id)
+{
+    MPC5744PFlexCANState *s = opaque;
+
+    return s->rx_head < MPC5744P_FLEXCAN_RX_QUEUE &&
+           s->rx_len <= MPC5744P_FLEXCAN_RX_QUEUE ? 0 : -EINVAL;
+}
+
+/* Only while frames are on their way: a stream without it has none */
+static const VMStateDescription vmstate_fc_bus = {
+    .name = TYPE_MPC5744P_FLEXCAN "/bus",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = fc_bus_needed,
+    .post_load = fc_bus_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_STRUCT_ARRAY(rx_queue, MPC5744PFlexCANState,
+                             MPC5744P_FLEXCAN_RX_QUEUE, 1, vmstate_fc_frame,
+                             qemu_can_frame),
+        VMSTATE_UINT32(rx_head, MPC5744PFlexCANState),
+        VMSTATE_UINT32(rx_len, MPC5744PFlexCANState),
+        VMSTATE_INT64(bus_free, MPC5744PFlexCANState),
+        VMSTATE_TIMER_PTR(bus_timer, MPC5744PFlexCANState),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static int fc_lock_post_load(void *opaque, int version_id)
+{
+    MPC5744PFlexCANState *s = opaque;
+
+    return s->locked >= -1 && s->locked < MPC5744P_FLEXCAN_NUM_MB &&
+           s->smb_skip >= -1 && s->smb_skip < MPC5744P_FLEXCAN_NUM_MB
+           ? 0 : -EINVAL;
+}
+
+static const VMStateDescription vmstate_fc_lock = {
+    .name = TYPE_MPC5744P_FLEXCAN "/lock",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = fc_lock_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_INT32(locked, MPC5744PFlexCANState),
+        VMSTATE_UINT64(serviced, MPC5744PFlexCANState),
+        VMSTATE_BOOL(smb_full, MPC5744PFlexCANState),
+        VMSTATE_INT32(smb_skip, MPC5744PFlexCANState),
+        VMSTATE_STRUCT(smb, MPC5744PFlexCANState, 1, vmstate_fc_frame,
+                       qemu_can_frame),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
+static int fc_pre_load(void *opaque)
+{
+    MPC5744PFlexCANState *s = opaque;
+
+    /* What was on its way before the load is not in the loaded machine */
+    fc_bus_flush(s);
+    /*
+     * A stream from before locking was modelled has no lock state: its
+     * full buffers count as read, so the next frame is no overrun.
+     */
+    s->locked = -1;
+    s->serviced = ~0ull;
+    s->smb_full = false;
+    s->smb_skip = -1;
+    return 0;
+}
+
 static const VMStateDescription vmstate_fc = {
     .name = TYPE_MPC5744P_FLEXCAN,
     .version_id = 2,
     .minimum_version_id = 2,
+    .pre_load = fc_pre_load,
+    .subsections = (const VMStateDescription * const []) {
+        &vmstate_fc_bus,
+        &vmstate_fc_lock,
+        NULL
+    },
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, MPC5744PFlexCANState,
                              MPC5744P_FLEXCAN_NUM_REGS),

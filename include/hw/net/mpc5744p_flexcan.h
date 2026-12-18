@@ -21,6 +21,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PFlexCANState, MPC5744P_FLEXCAN)
 #define MPC5744P_FLEXCAN_MMIO_SIZE  0x4000
 #define MPC5744P_FLEXCAN_NUM_MB     64
 #define MPC5744P_FLEXCAN_NUM_REGS   (0x980 / 4)
+/* Frames from the bus backend waiting for their turn on the bus */
+#define MPC5744P_FLEXCAN_RX_QUEUE   64
 
 /*
  * Interrupt outputs, in the order of the INTC vectors of one module
@@ -51,6 +53,28 @@ struct MPC5744PFlexCANState {
 
     /* Registers as 32-bit words, indexed by offset / 4 */
     uint32_t regs[MPC5744P_FLEXCAN_NUM_REGS];
+
+    /*
+     * Reception paced at the bus's rate: frames the backend hands over at
+     * once go on the bus one after another, each received when it ends.
+     */
+    QEMUTimer *bus_timer;
+    qemu_can_frame rx_queue[MPC5744P_FLEXCAN_RX_QUEUE];
+    uint32_t rx_head;
+    uint32_t rx_len;
+    int64_t bus_free;   /* QEMU_CLOCK_VIRTUAL ns: when the last queued frame ends */
+
+    /*
+     * Buffer locking (MPC5607BRM 25.5.7.3): the buffer whose C/S word was
+     * read last (-1: none), the buffers read and unlocked since a frame
+     * last went in, and the frame (with the buffer that sent it, or -1)
+     * waiting in the serial message buffer for the locked one.
+     */
+    int32_t locked;
+    uint64_t serviced;
+    bool smb_full;
+    int32_t smb_skip;
+    qemu_can_frame smb;
 };
 
 #endif
