@@ -13,7 +13,7 @@
  *     clears the flag and toggles the LED;
  *   - header pin J1-6 (PA5) toggles on every PIT_0 channel 1 interrupt
  *     (INTC vector 227): 10000 cycles of the PIT clock, 250 us at the
- *     40 MHz the model runs it at until the clock modules are modelled;
+ *     40 MHz of PBRIDGEx_CLK once system160mhz() has run;
  *   - header pin J1-2 (PA3, GPIO[3] by MSCR[SSS] 0) follows J1-4 (PA4),
  *     an input with its pull-down on (SCH-29333 E1 sheet 10);
  *   - the green LED (PC12) is lit while the potentiometer (ADC1_AN6) is
@@ -106,6 +106,9 @@ static void heartbeat_isr(void)
 
 int main(void)
 {
+    /* PIT_0 at 40 MHz, as in the NXP examples */
+    system160mhz();
+
     /* The LEDs dark before the pads drive them */
     led(LED_RED, 0);
     led(LED_GREEN, 0);

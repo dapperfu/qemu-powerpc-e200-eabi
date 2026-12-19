@@ -6,7 +6,9 @@
  * never be submitted to upstream QEMU. Plan: plans/qemu-mpc5744p.md, T4.
  *
  * Expected values come from MPC5744PRM Rev. 6 chapter 42. The module
- * clock is the model's 40 MHz clock-frequency property (25 ns a tick).
+ * clock is PBRIDGEx_CLK, 40 MHz (25 ns a tick) once
+ * mpc5744p_system160mhz() has brought the clocks up as the NXP examples
+ * do.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -15,6 +17,7 @@
 
 #include "qemu/osdep.h"
 #include "libqtest.h"
+#include "mpc5744p-clocks.h"
 
 #define STM         0xFC068000
 #define CR          (STM + 0x00)
@@ -35,6 +38,8 @@
 static QTestState *stm_start(void)
 {
     QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    mpc5744p_system160mhz(qts);
 
     qtest_irq_intercept_out_named(qts, "/machine/soc/stm_0", "sysbus-irq");
     return qts;
@@ -128,6 +133,8 @@ static void test_wrap(void)
 static void test_intc_vector(void)
 {
     QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    mpc5744p_system160mhz(qts);
 
     qtest_irq_intercept_out_named(qts, "/machine/soc/intc_0", "sysbus-irq");
     qtest_writew(qts, INTC_PSR(VEC_STM0), 0x8000 | 3);

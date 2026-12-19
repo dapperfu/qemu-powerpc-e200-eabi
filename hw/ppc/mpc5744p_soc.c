@@ -901,6 +901,10 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
 
     /* Peripherals */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
+        /* The baud clock is HALFSYS_CLK (Figure 13-3) */
+        qdev_connect_clock_in(DEVICE(&s->linflexd[i]), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "halfsys-clk"));
         if (!sysbus_realize(SYS_BUS_DEVICE(&s->linflexd[i]), errp)) {
             return;
         }
@@ -1044,6 +1048,11 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         }
     }
 
+    /* PIT_0 and STM_0 run on PBRIDGEx_CLK (Figure 13-3, 7.9.1) */
+    qdev_connect_clock_in(DEVICE(&s->pit), "clk",
+                          qdev_get_clock_out(DEVICE(&s->cgm), "pbridge-clk"));
+    qdev_connect_clock_in(DEVICE(&s->stm), "clk",
+                          qdev_get_clock_out(DEVICE(&s->cgm), "pbridge-clk"));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->pit), errp)) {
         return;
     }
@@ -1210,8 +1219,8 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
 
     /*
      * DSPI_0-3 (Addendum 2.4.9: 8, 8, 4 and 4 PCS), clocked by
-     * PBRIDGEx_CLK (Figure 2-8), which is IRCOSC until MC_CGM is
-     * modelled; five vectors each, nine apart (Table 7-16)
+     * PBRIDGEx_CLK (Figure 2-8); five vectors each, nine apart
+     * (Table 7-16)
      */
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         static const hwaddr dspi_base[MPC5744P_NUM_DSPI] = {
@@ -1225,7 +1234,9 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         qdev_prop_set_uint8(DEVICE(spi), "num-pcs", i < 2 ? 8 : 4);
         object_property_set_link(OBJECT(spi), "siul2", OBJECT(&s->siul2),
                                  &error_abort);
-        qdev_connect_clock_in(DEVICE(spi), "clk", s->ircosc);
+        qdev_connect_clock_in(DEVICE(spi), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "pbridge-clk"));
         if (!sysbus_realize(spi, errp)) {
             return;
         }

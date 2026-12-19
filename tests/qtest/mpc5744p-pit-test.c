@@ -6,7 +6,8 @@
  * never be submitted to upstream QEMU. Plan: plans/qemu-mpc5744p.md, T4.
  *
  * Expected values come from MPC5744PRM Rev. 6 chapter 41. The module
- * clock is the model's 40 MHz clock-frequency property.
+ * clock is PBRIDGEx_CLK, 40 MHz once mpc5744p_system160mhz() has
+ * brought the clocks up as the NXP examples do.
  * The machine has no boot image: it stays in static mode with the core
  * halted, which these registers do not depend on.
  *
@@ -17,6 +18,7 @@
 
 #include "qemu/osdep.h"
 #include "libqtest.h"
+#include "mpc5744p-clocks.h"
 
 #define PIT         0xFFF84000
 #define MCR         (PIT + 0x00)
@@ -50,6 +52,8 @@
 static QTestState *pit_start(void)
 {
     QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    mpc5744p_system160mhz(qts);
 
     qtest_irq_intercept_out_named(qts, "/machine/soc/pit_0", "sysbus-irq");
     return qts;
@@ -221,6 +225,7 @@ static void test_rtos_tick(void)
     int ticks = 0;
     int i;
 
+    mpc5744p_system160mhz(qts);
     qtest_irq_intercept_out_named(qts, "/machine/soc/intc_0", "sysbus-irq");
     qtest_writel(qts, INTC_IACKR, VTBA);
     qtest_writew(qts, INTC_PSR(VEC_PIT0), PSR_CPU0 | 2);
