@@ -19,9 +19,12 @@
 #include "hw/intc/mpc5744p_intc.h"
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
+#include "hw/misc/mpc5744p_ctu.h"
+#include "hw/misc/mpc5744p_sgen.h"
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
+#include "hw/timer/mpc5744p_etimer.h"
 #include "hw/timer/mpc5744p_flexpwm.h"
 #include "hw/timer/mpc5744p_pit.h"
 #include "hw/timer/mpc5744p_stm.h"
@@ -68,6 +71,14 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_CAN0_BASE          0xFFEC0000
 #define MPC5744P_CAN_STRIDE         0x4000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
+#define MPC5744P_ETIMER0_BASE       0xFBC20000
+#define MPC5744P_ETIMER1_BASE       0xFFC24000
+#define MPC5744P_ETIMER2_BASE       0xFBC28000
+#define MPC5744P_NUM_ETIMER         3
+#define MPC5744P_CTU0_BASE          0xFBC10000
+#define MPC5744P_CTU1_BASE          0xFFC14000
+#define MPC5744P_NUM_CTU            2
+#define MPC5744P_SGEN0_BASE         0xFBC40000
 #define MPC5744P_PIT0_BASE          0xFFF84000
 #define MPC5744P_STM0_BASE          0xFC068000
 #define MPC5744P_CGM_BASE           0xFFFB0000
@@ -105,6 +116,16 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_CAN_STRIDE     13
 #define MPC5744P_IRQ_FLEXPWM0       655
 #define MPC5744P_IRQ_FLEXPWM1       670
+#define MPC5744P_IRQ_ETIMER0        611     /* TC0IR-TC5IR, then WTIF 619 */
+#define MPC5744P_IRQ_ETIMER0_WTIF   619
+#define MPC5744P_IRQ_ETIMER0_RCF    621
+#define MPC5744P_IRQ_ETIMER1        622
+#define MPC5744P_IRQ_ETIMER1_RCF    632
+#define MPC5744P_IRQ_ETIMER2        633
+#define MPC5744P_IRQ_ETIMER2_RCF    643
+#define MPC5744P_IRQ_CTU0           700     /* MRS, T0-7, FIFO0-3, ADC, ERR */
+#define MPC5744P_IRQ_CTU1           716
+#define MPC5744P_IRQ_SGEN           732
 #define MPC5744P_NO_KERNEL_ENTRY    UINT64_MAX
 
 struct MPC5744PSoCState {
@@ -140,6 +161,9 @@ struct MPC5744PSoCState {
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
     MPC5744PADCState adc[MPC5744P_NUM_ADC];
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
+    MPC5744PETimerState etimer[MPC5744P_NUM_ETIMER];
+    MPC5744PCTUState ctu[MPC5744P_NUM_CTU];
+    MPC5744PSGENState sgen;
     MPC5744PCGMState cgm;
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;

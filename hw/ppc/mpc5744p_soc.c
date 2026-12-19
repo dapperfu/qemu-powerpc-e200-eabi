@@ -44,7 +44,10 @@
 #include "qemu/error-report.h"
 #include "qemu/units.h"
 #include "qapi/error.h"
+#include "qapi/qapi-builtin-type-infos.h"
+#include "qapi/visitor.h"
 #include "cpu.h"
+#include "hw/core/split-irq.h"
 #include "hw/ppc/mpc5744p_soc.h"
 #include "hw/ppc/ppc.h"
 #include "hw/core/qdev-clock.h"
@@ -84,10 +87,6 @@ typedef struct {
  */
 static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "pbridge_1",  0xF8000000, 16 * KiB },
-    { "ctu_0",      0xFBC10000, 16 * KiB },
-    { "etimer_0",   0xFBC20000, 16 * KiB },
-    { "etimer_2",   0xFBC28000, 16 * KiB },
-    { "sgen_0",     0xFBC40000, 16 * KiB },
     { "srx_1",      0xFBE5C000, 16 * KiB },
     { "fccu",       0xFBF58000, 16 * KiB },
     { "dmamux_1",   0xFBF6C000, 16 * KiB },
@@ -105,8 +104,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "enet_0",     0xFC0B0000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
-    { "ctu_1",      0xFFC14000, 16 * KiB },
-    { "etimer_1",   0xFFC24000, 16 * KiB },
     { "flexray_0",  0xFFE50000, 16 * KiB },
     { "srx_0",      0xFFE5C000, 16 * KiB },
     { "stcu2",      0xFFF44000, 16 * KiB },
@@ -124,6 +121,82 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "c55fmc",     0xFFFE0000, 16 * KiB },
     { "bam",        MPC5744P_BAM_BASE, 16 * KiB },
 };
+
+/*
+ * The analog inputs on the pads: the ADC channels each pad reaches.
+ *
+ * Reference: reference/MPC5744PRM.pdf, Rev. 6
+ * Table: 35-1 (ADC pin muxing; agrees with Table 2-5 of the Addendum)
+ * Implementation notes: a pad shared by two ADCs is one property that
+ * sets the input of both. The internal channels (bandgap, TSENS) and the
+ * factory test channels have no pad.
+ */
+typedef struct {
+    const char *pad;
+    struct {
+        int8_t adc;
+        int8_t ch;
+    } in[2];
+} MPC5744PAnalogPad;
+
+static const MPC5744PAnalogPad mpc5744p_analog_pads[] = {
+    { "PB7", { { 0, 0 }, { -1, -1 } } },
+    { "PB8", { { 0, 1 }, { -1, -1 } } },
+    { "PB9", { { 0, 11 }, { 1, 11 } } },
+    { "PB10", { { 0, 12 }, { 1, 12 } } },
+    { "PB11", { { 0, 13 }, { 1, 13 } } },
+    { "PB12", { { 0, 14 }, { 1, 14 } } },
+    { "PB13", { { 1, 0 }, { -1, -1 } } },
+    { "PB14", { { 1, 1 }, { -1, -1 } } },
+    { "PB15", { { 1, 2 }, { -1, -1 } } },
+    { "PC0", { { 1, 3 }, { -1, -1 } } },
+    { "PC1", { { 0, 2 }, { -1, -1 } } },
+    { "PC2", { { 0, 3 }, { -1, -1 } } },
+    { "PE0", { { 1, 5 }, { 3, 4 } } },
+    { "PE2", { { 0, 5 }, { -1, -1 } } },
+    { "PE4", { { 0, 7 }, { -1, -1 } } },
+    { "PE5", { { 0, 8 }, { -1, -1 } } },
+    { "PE6", { { 0, 4 }, { 2, 4 } } },
+    { "PE7", { { 0, 6 }, { -1, -1 } } },
+    { "PE9", { { 1, 7 }, { 3, 6 } } },
+    { "PE10", { { 1, 8 }, { 3, 7 } } },
+    { "PE11", { { 1, 4 }, { 3, 3 } } },
+    { "PE12", { { 1, 6 }, { 3, 5 } } },
+    { "PJ5", { { 2, 0 }, { 3, 0 } } },
+    { "PJ6", { { 2, 1 }, { 3, 1 } } },
+    { "PJ7", { { 2, 2 }, { 3, 2 } } },
+};
+
+static void mpc5744p_ain_get(Object *obj, Visitor *v, const char *name,
+                             void *opaque, Error **errp)
+{
+    MPC5744PSoCState *s = MPC5744P_SOC(obj);
+    const MPC5744PAnalogPad *p = opaque;
+    uint16_t val = s->adc[p->in[0].adc].input[p->in[0].ch];
+
+    visit_type_uint16(v, name, &val, errp);
+}
+
+static void mpc5744p_ain_set(Object *obj, Visitor *v, const char *name,
+                             void *opaque, Error **errp)
+{
+    MPC5744PSoCState *s = MPC5744P_SOC(obj);
+    const MPC5744PAnalogPad *p = opaque;
+    uint16_t val;
+    int i;
+
+    if (!visit_type_uint16(v, name, &val, errp)) {
+        return;
+    }
+    for (i = 0; i < 2 && p->in[i].adc >= 0; i++) {
+        g_autofree char *prop = g_strdup_printf("input[%d]", p->in[i].ch);
+
+        if (!object_property_set_uint(OBJECT(&s->adc[p->in[i].adc]), prop,
+                                      val, errp)) {
+            return;
+        }
+    }
+}
 
 /* The INTC input of a peripheral vector (vectors 0-31 are software) */
 static qemu_irq mpc5744p_intc_in(MPC5744PSoCState *s, int vector)
@@ -293,6 +366,28 @@ static void mpc5744p_soc_init(Object *obj)
         object_initialize_child(obj, name, &s->flexpwm[i],
                                 TYPE_MPC5744P_FLEXPWM);
     }
+    for (i = 0; i < MPC5744P_NUM_ETIMER; i++) {
+        g_autofree char *name = g_strdup_printf("etimer_%d", i);
+
+        object_initialize_child(obj, name, &s->etimer[i],
+                                TYPE_MPC5744P_ETIMER);
+    }
+    for (i = 0; i < MPC5744P_NUM_CTU; i++) {
+        g_autofree char *name = g_strdup_printf("ctu_%d", i);
+
+        object_initialize_child(obj, name, &s->ctu[i], TYPE_MPC5744P_CTU);
+    }
+    object_initialize_child(obj, "sgen_0", &s->sgen, TYPE_MPC5744P_SGEN);
+    /* "ain-PB7" and so on: the 12-bit value an ADC reads on the pad */
+    for (i = 0; i < ARRAY_SIZE(mpc5744p_analog_pads); i++) {
+        g_autofree char *name =
+            g_strdup_printf("ain-%s", mpc5744p_analog_pads[i].pad);
+
+        object_property_add(obj, name, "uint16", &uint16_type_info,
+                            mpc5744p_ain_get,
+                            mpc5744p_ain_set, NULL,
+                            (void *)&mpc5744p_analog_pads[i]);
+    }
     object_initialize_child(obj, "mc_cgm", &s->cgm, TYPE_MPC5744P_CGM);
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
@@ -300,6 +395,16 @@ static void mpc5744p_soc_init(Object *obj)
 
         object_initialize_child(obj, name, &s->dspi[i], TYPE_MPC57XX_DSPI);
     }
+}
+
+static void mpc5744p_ctu_result_a(void *opaque, unsigned ch, uint16_t data)
+{
+    mpc5744p_ctu_adc_result(opaque, 0, ch, data);
+}
+
+static void mpc5744p_ctu_result_b(void *opaque, unsigned ch, uint16_t data)
+{
+    mpc5744p_ctu_adc_result(opaque, 1, ch, data);
 }
 
 /*
@@ -407,6 +512,107 @@ static void mpc5744p_soc_wire_pads(MPC5744PSoCState *s)
     }
     mpc5744p_pad_in(s, DEVICE(&s->flexpwm[0]), MPC5744P_FLEXPWM_EXT_SYNC, 0,
                     NULL, "FlexPWM_0", "EXT_SYNC");
+    /* eTimer_0-2: ETC0-5 are both outputs and inputs */
+    for (i = 0; i < MPC5744P_NUM_ETIMER; i++) {
+        DeviceState *dev = DEVICE(&s->etimer[i]);
+        g_autofree char *module = g_strdup_printf("eTimer_%d", i);
+
+        for (n = 0; n < MPC5744P_ETIMER_NUM_CH; n++) {
+            g_autofree char *signal = g_strdup_printf("ETC%d", n);
+
+            mpc5744p_pad_out(s, dev, MPC5744P_ETIMER_ETC, n, NULL, module,
+                             signal);
+            mpc5744p_pad_in(s, dev, MPC5744P_ETIMER_ETC_IN, n, NULL, module,
+                            signal);
+        }
+    }
+    /* CTU_0/1: EXT_IN is TGS input 15, EXT_TRG the trigger output */
+    for (i = 0; i < MPC5744P_NUM_CTU; i++) {
+        DeviceState *dev = DEVICE(&s->ctu[i]);
+        g_autofree char *module = g_strdup_printf("CTU_%d", i);
+
+        mpc5744p_pad_out(s, dev, MPC5744P_CTU_EXT_TRG, 0, NULL, module,
+                         "EXT_TGR");
+        mpc5744p_pad_in(s, dev, MPC5744P_CTU_INPUT, 15, NULL, module,
+                        "EXT_IN");
+    }
+}
+
+/*
+ * Send what output @line[@n] of @dev already drives to @extra as well,
+ * through a split-irq
+ */
+static void mpc5744p_tap(MPC5744PSoCState *s, DeviceState *dev,
+                         const char *line, int n, qemu_irq extra)
+{
+    qemu_irq old = qdev_get_gpio_out_connector(dev, line, n);
+    DeviceState *split = qdev_new(TYPE_SPLIT_IRQ);
+    g_autofree char *name = g_strdup_printf("%s-%s-%d-split",
+                                            object_get_canonical_path_component(
+                                                OBJECT(dev)), line, n);
+
+    object_property_add_child(OBJECT(s), name, OBJECT(split));
+    qdev_prop_set_uint16(split, "num-lines", old ? 2 : 1);
+    qdev_realize_and_unref(split, NULL, &error_abort);
+    qdev_connect_gpio_out(split, 0, extra);
+    if (old) {
+        qdev_connect_gpio_out(split, 1, old);
+    }
+    qdev_connect_gpio_out_named(dev, line, n, qdev_get_gpio_in(split, 0));
+}
+
+/*
+ * Reference: reference/MPC5744PRM.pdf, Rev. 6
+ * Section: 7.8.6, Figure 7-6, Table 7-26 (TGSISR inputs), 35.3
+ * Implementation notes: CTU_0 issues conversions to ADC_0 (port A) and
+ * ADC_1 (port B), CTU_1 to ADC_2 and ADC_3. The ETIMERx_TRG outputs and
+ * the eTimer AUX inputs are left open: Figure 7-6 does not settle them.
+ */
+static void mpc5744p_soc_wire_ctu(MPC5744PSoCState *s)
+{
+    static const struct {
+        int etimer;
+        int ch;
+    } etimer_in[MPC5744P_NUM_CTU][2] = {
+        { { 0, 2 }, { 1, 2 } },     /* ETIMER1_IN, ETIMER2_IN of CTU_0 */
+        { { 2, 2 }, { 2, 5 } },     /* and of CTU_1 */
+    };
+    int i, j, n;
+
+    for (i = 0; i < MPC5744P_NUM_CTU; i++) {
+        DeviceState *ctu = DEVICE(&s->ctu[i]);
+        DeviceState *pwm = DEVICE(&s->flexpwm[i]);
+
+        mpc5744p_tap(s, pwm, MPC5744P_FLEXPWM_MASTER_RELOAD, 0,
+                     qdev_get_gpio_in_named(ctu, MPC5744P_CTU_INPUT, 0));
+        for (n = 0; n < MPC5744P_FLEXPWM_NUM_SUB; n++) {
+            qdev_connect_gpio_out_named(pwm, MPC5744P_FLEXPWM_OUT_TRIG0, n,
+                qdev_get_gpio_in_named(ctu, MPC5744P_CTU_INPUT, 1 + n));
+            qdev_connect_gpio_out_named(pwm, MPC5744P_FLEXPWM_OUT_TRIG1, n,
+                qdev_get_gpio_in_named(ctu, MPC5744P_CTU_INPUT, 5 + n));
+            mpc5744p_tap(s, pwm, MPC5744P_FLEXPWM_PWMX, n,
+                         qdev_get_gpio_in_named(ctu, MPC5744P_CTU_INPUT,
+                                                9 + n));
+        }
+        for (j = 0; j < 2; j++) {
+            qdev_connect_gpio_out_named(
+                DEVICE(&s->etimer[etimer_in[i][j].etimer]),
+                MPC5744P_ETIMER_OFLAG, etimer_in[i][j].ch,
+                qdev_get_gpio_in_named(ctu, MPC5744P_CTU_INPUT, 13 + j));
+        }
+        for (j = 0; j < 2; j++) {
+            MPC5744PADCState *adc = &s->adc[2 * i + j];
+
+            for (n = 0; n < MPC5744P_CTU_NUM_ADC_CH; n++) {
+                qdev_connect_gpio_out_named(ctu,
+                    j ? MPC5744P_CTU_ADC_B : MPC5744P_CTU_ADC_A, n,
+                    qdev_get_gpio_in_named(DEVICE(adc), "ctu-trigger", n));
+            }
+            mpc5744p_adc_set_ctu_sink(adc, j ? mpc5744p_ctu_result_b
+                                             : mpc5744p_ctu_result_a,
+                                      &s->ctu[i]);
+        }
+    }
 }
 
 static bool mpc5744p_soc_init_rom(MPC5744PSoCState *s, MemoryRegion *mr,
@@ -618,6 +824,75 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         qdev_get_gpio_in_named(DEVICE(&s->flexpwm[1]),
                                MPC5744P_FLEXPWM_EXT_SYNC, 0));
 
+    /* eTimer_0-2 on MOTC_CLK: TC0IR-TC5IR, WTIF and RCF (Table 7-16) */
+    for (i = 0; i < MPC5744P_NUM_ETIMER; i++) {
+        static const hwaddr base[MPC5744P_NUM_ETIMER] = {
+            MPC5744P_ETIMER0_BASE, MPC5744P_ETIMER1_BASE,
+            MPC5744P_ETIMER2_BASE,
+        };
+        static const int tc[MPC5744P_NUM_ETIMER] = {
+            MPC5744P_IRQ_ETIMER0, MPC5744P_IRQ_ETIMER1, MPC5744P_IRQ_ETIMER2,
+        };
+        static const int rcf[MPC5744P_NUM_ETIMER] = {
+            MPC5744P_IRQ_ETIMER0_RCF, MPC5744P_IRQ_ETIMER1_RCF,
+            MPC5744P_IRQ_ETIMER2_RCF,
+        };
+        SysBusDevice *et = SYS_BUS_DEVICE(&s->etimer[i]);
+        int j;
+
+        qdev_prop_set_uint8(DEVICE(et), "instance", i);
+        qdev_connect_clock_in(DEVICE(et), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "motc-clk"));
+        if (!sysbus_realize(et, errp)) {
+            return;
+        }
+        sysbus_mmio_map(et, 0, base[i]);
+        for (j = 0; j < MPC5744P_ETIMER_NUM_CH; j++) {
+            sysbus_connect_irq(et, MPC5744P_ETIMER_IRQ_TC(j),
+                               mpc5744p_intc_in(s, tc[i] + j));
+        }
+        if (i == 0) {
+            /* Only eTimer_0 has the watchdog (7.8.4) */
+            sysbus_connect_irq(et, MPC5744P_ETIMER_IRQ_WTIF,
+                               mpc5744p_intc_in(s,
+                                                MPC5744P_IRQ_ETIMER0_WTIF));
+        }
+        sysbus_connect_irq(et, MPC5744P_ETIMER_IRQ_RCF,
+                           mpc5744p_intc_in(s, rcf[i]));
+    }
+
+    /* CTU_0/1 on MOTC_CLK, 15 vectors each, 16 apart (Table 7-16) */
+    for (i = 0; i < MPC5744P_NUM_CTU; i++) {
+        static const hwaddr base[MPC5744P_NUM_CTU] = {
+            MPC5744P_CTU0_BASE, MPC5744P_CTU1_BASE,
+        };
+        static const int vector[MPC5744P_NUM_CTU] = {
+            MPC5744P_IRQ_CTU0, MPC5744P_IRQ_CTU1,
+        };
+        SysBusDevice *ctu = SYS_BUS_DEVICE(&s->ctu[i]);
+        int j;
+
+        qdev_prop_set_uint8(DEVICE(ctu), "instance", i);
+        qdev_connect_clock_in(DEVICE(ctu), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "motc-clk"));
+        if (!sysbus_realize(ctu, errp)) {
+            return;
+        }
+        sysbus_mmio_map(ctu, 0, base[i]);
+        for (j = 0; j < MPC5744P_CTU_NUM_IRQS; j++) {
+            sysbus_connect_irq(ctu, j, mpc5744p_intc_in(s, vector[i] + j));
+        }
+    }
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->sgen), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->sgen), 0, MPC5744P_SGEN0_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->sgen), 0,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_SGEN));
+
     /* SIUL2: one INTC vector for each eight REQ pins (Table 7-16) */
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->siul2), errp)) {
         return;
@@ -658,6 +933,7 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     }
 
     mpc5744p_soc_wire_pads(s);
+    mpc5744p_soc_wire_ctu(s);
 
     if (s->test_device) {
         /* Created here: an unrealized child would fail qdev's checks */
