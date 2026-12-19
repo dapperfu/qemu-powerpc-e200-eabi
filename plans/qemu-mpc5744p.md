@@ -1070,12 +1070,21 @@ depends on a violation), CMU_0-4 (R).
 - [x] MC_PCU/PMC (R).
 - [x] CMU_0-4 (R plus the CMU_0 frequency meter and the FHH/FLL/OLR
       flags).
-- [ ] SSCM (R plus boot status).
-- [ ] PFLASH, PRAMC, PCM, PBRIDGE_0/1, XBAR, XBIC_0/1 (R).
-- [ ] SMPU_0 (R).
-- [ ] IRCOSC registers (0xFFFB0000).
-- [ ] Peripherals run from PBRIDGEx_CLK/the system clock of MC_CGM instead
-      of a fixed 16 MHz (PIT, STM, DSPI, LINFlexD).
+- [x] SSCM (R plus boot status): hw/misc/mpc5744p_sscm.c, the boot
+      search result in STATUS/PSA (mpc5744p-boot-test).
+- [x] PFLASH, PRAMC, PCM, PBRIDGE_0/1, XBAR (R): register files with the
+      reset values of Table 7-15 and 7.4.3.3; XBAR's RO lock, priority
+      checks and bus errors, PFLASH's BFEN lock and descriptor
+      invalidation. Access control, access protection and calibration
+      remapping are LOG_UNIMP. XBIC_0/1 are in Q10.
+- [x] SMPU_0 (R): built in Q10 (F).
+- [x] IRCOSC registers (0xFFFB0000): IRCOSC_CTL; a trim does not change
+      the 16 MHz (LOG_UNIMP).
+- [x] Peripherals run from PBRIDGEx_CLK/the system clock of MC_CGM instead
+      of a fixed 16 MHz: PIT, STM and DSPI from PBRIDGEx_CLK, the
+      LINFlexD baud clock from HALFSYS_CLK. Out of reset they run at
+      8 MHz; the qtests and devkit_sil bring the clocks up as the NXP
+      examples' system160mhz() does.
 
 Exit: `Hello_World` and `Hello_World_PLL` reach their main loop with the
 red LED on, and after `system160mhz()` the modelled system clock is
@@ -1096,9 +1105,11 @@ red LED on, and after `system160mhz()` the modelled system clock is
 - [ ] REG_PROT (F, ch. 71) for SIUL2: soft and hard locks, protected writes
       become transfer errors.
 - [ ] WKPU (F, ch. 72): wakeup and NMI to the core. Built: NSR/NCR,
-      edges, overrun, lock, critical and machine check requests to the
-      core; the NMI destination and the wakeup from STOP0 wait for the
-      Open items below.
+      edges, overrun, lock; the NMI through the FCCU's NMIOUT to the
+      core's p_nmi_b, masked until the first mode request, the critical
+      request to p_critint_b and the machine check request to p_mcp_b
+      (devkit_nmi). The wakeup from STOP0 waits for HALT0/STOP0 (Open
+      items).
 
 Exit: `Hello_World_PLL_Interrupt`, `LP_STOP_MPC5744P` and
 `SIUL_RegisterProtection_MPC5744P` behave as their descriptions say.
@@ -1668,19 +1679,24 @@ Still different from the board:
   (MPC5744PRM 7.9.2), and the FCCU reaction to it, which resets to "no
   reset reaction" (2.4.13, FCCU_NCFS_CFG0 = 0), decides whether MC_RGM
   reports a short (F_FCCU_SOFT) or long (F_FCCU_HARD) functional reset.
-  Until the FCCU is modelled the SWT still resets through `-action
-  watchdog`, MC_RGM sets no flag for it and logs LOG_UNIMP. The FCCU model
-  should take the SWT's `reset-request` line and drive the RGM's
-  `event` inputs MPC5744P_RGM_EV_FCCU_SOFT/HARD by NCFS_CFG. The board would also show
-  whether startup code configures NCF[14] at all.
+  The SWT still resets through `-action watchdog`, MC_RGM sets no flag
+  for it and logs LOG_UNIMP. The FCCU is modelled now (Q10), but its
+  reset reactions call qemu_system_reset_request directly: the SWT's
+  `reset-request` should become NCF[14] (and its first ITR time-out
+  NCF[72]), and the FCCU's short and long reset requests should drive
+  the RGM's `event` inputs MPC5744P_RGM_EV_FCCU_SOFT/HARD. That changes
+  what an unconfigured SWT time-out does (no reset, per the CAUTION of
+  7.9.2), so the SWT qtests that count on `-action watchdog` change with
+  it. The board would also show whether startup code configures NCF[14]
+  at all.
 - **HALT0 and STOP0.** MC_ME logs them as LOG_UNIMP and stays in its mode.
   Building them needs the core halted until an interrupt (HALT0) or a WKPU
-  or interrupt wakeup (STOP0), the abort rules of 59.4.2.6-59.4.2.7, and
-  the NMI masking of the FCCU NMI/WKPU interface (Addendum 3.7.5).
-- **WKPU NMI destination.** NCR[NDSS0] = 00 asks for a non-maskable
-  interrupt, but the e200 core model has no NMI input
-  (`PPCE500_INPUT_*`). Which core exception the e200z4251n3 takes for it
-  is to be read from the e200z4 manual before the input is added.
+  or interrupt wakeup (STOP0) and the abort rules of 59.4.2.6-59.4.2.7.
+  The NMI masking of the FCCU NMI/WKPU interface (Addendum 3.7.5) is
+  built.
+- **WKPU NMI destination** (settled). p_nmi_b is a machine check that
+  sets MCSR[NMI] and that MSR[ME] does not mask (e200z4RM 5.7.2.1.2);
+  the WKPU NMI reaches it through the FCCU's NMIOUT (Addendum 3.7.5).
 - **eDMA and DMAMUX gaps** (ch. 22, 23). MPC5744PRM leaves open, and
   the model logs LOG_UNIMP for: which ES bit a reserved SSIZE/DSIZE sets
   (22.3.19 says only "a configuration error"; the model sets VLD and
