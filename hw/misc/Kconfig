@@ -310,6 +310,9 @@ config MPC5744P_SSCM
 config MPC5744P_CGM
     bool
 
+config MPC5744P_MC_ME
+    bool
+
 config E200_TESTDEV
     bool
 

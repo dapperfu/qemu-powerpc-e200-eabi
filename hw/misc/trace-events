@@ -486,3 +486,9 @@ mpc5744p_cgm_sysclk(unsigned sel, unsigned trigger, uint64_t hz) "system clock s
 
 # e200_board.c (e200 fork)
 e200_board_net(const char *net, const char *value, int64_t uv, const char *cause) "%s %s %" PRId64 " uV (%s)"
+
+# mpc5744p_mc_me.c (e200 fork)
+mpc5744p_mc_me_read(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " -> 0x%" PRIx64 " size %u"
+mpc5744p_mc_me_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " <- 0x%" PRIx64 " size %u"
+mpc5744p_mc_me_request(unsigned from, unsigned to) "mode %u -> %u requested"
+mpc5744p_mc_me_enter(unsigned mode) "mode %u entered"

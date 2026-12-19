@@ -166,6 +166,7 @@ config MPC5744P_SOC
     select MPC5744P_ADC
     select MPC5744P_FLEXPWM
     select MPC5744P_CGM
+    select MPC5744P_MC_ME
     select MPC57XX_SIUL2
     select MPC57XX_DSPI
     select E200_TESTDEV

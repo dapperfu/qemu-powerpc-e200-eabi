@@ -122,7 +122,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "mc_rgm",     0xFFFA8000, 16 * KiB },
     /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
-    { "mc_me",      0xFFFB8000, 16 * KiB },
     { "sipi_0",     0xFFFD0000, 16 * KiB },
     { "lfast_0",    0xFFFD8000, 16 * KiB },
     { "c55fmc",     0xFFFE0000, 16 * KiB },
@@ -294,6 +293,7 @@ static void mpc5744p_soc_init(Object *obj)
                                 TYPE_MPC5744P_FLEXPWM);
     }
     object_initialize_child(obj, "mc_cgm", &s->cgm, TYPE_MPC5744P_CGM);
+    object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         g_autofree char *name = g_strdup_printf("dspi_%d", i);
@@ -527,6 +527,18 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
                        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_INT));
     qdev_connect_gpio_out_named(DEVICE(&s->cgm), "xosc-irq", 0,
                                 mpc5744p_intc_in(s, MPC5744P_IRQ_XOSC));
+
+    /* MC_ME switches the clock sources of MC_CGM */
+    object_property_set_link(OBJECT(&s->mc_me), "cgm", OBJECT(&s->cgm),
+                             &error_abort);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->mc_me), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->mc_me), 0, MPC5744P_MC_ME_BASE);
+    for (i = 0; i < MPC5744P_MC_ME_NUM_IRQ; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->mc_me), i,
+                           mpc5744p_intc_in(s, MPC5744P_IRQ_MC_ME_SAFE + i));
+    }
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
