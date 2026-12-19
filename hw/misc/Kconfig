@@ -316,6 +316,10 @@ config MPC5744P_XBIC
 config MPC5744P_MEMU
     bool
 
+config MPC5744P_EIM
+    bool
+    select MPC5744P_MEMU
+
 config MPC5744P_CRC
     bool
 
