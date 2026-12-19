@@ -19,6 +19,7 @@
 #include "hw/intc/mpc5744p_intc.h"
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
+#include "hw/misc/mpc5744p_crc.h"
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
@@ -72,6 +73,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_STM0_BASE          0xFC068000
 #define MPC5744P_CGM_BASE           0xFFFB0000
 #define MPC5744P_SIUL2_BASE         0xFFFC0000
+#define MPC5744P_CRC_BASE           0xFFF64000
 #define MPC5744P_SSCM_BASE          0xFFFF8000
 #define MPC5744P_BAM_BASE           0xFFFFC000
 /* Emulator-only test device, in a slot Table 5-1 lists as reserved */
@@ -143,6 +145,7 @@ struct MPC5744PSoCState {
     MPC5744PCGMState cgm;
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
+    MPC5744PCRCState crc;
     E200TestDevState testdev;
 };
 

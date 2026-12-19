@@ -111,7 +111,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "srx_0",      0xFFE5C000, 16 * KiB },
     { "stcu2",      0xFFF44000, 16 * KiB },
     { "memu",       0xFFF50000, 16 * KiB },
-    { "crc_0",      0xFFF64000, 16 * KiB },
     { "dmamux_0",   0xFFF6C000, 16 * KiB },
     { "wkpu",       0xFFF98000, 16 * KiB },
     { "mc_pcu",     0xFFFA0000, 16 * KiB },     /* with PMC at +0x400 */
@@ -273,6 +272,7 @@ static void mpc5744p_soc_init(Object *obj)
     }
     object_initialize_child(obj, "swt_0", &s->swt, TYPE_MPC5744P_SWT);
     object_initialize_child(obj, "sscm", &s->sscm, TYPE_MPC5744P_SSCM);
+    object_initialize_child(obj, "crc", &s->crc, TYPE_MPC5744P_CRC);
     object_initialize_child(obj, "intc_0", &s->intc, TYPE_MPC5744P_INTC);
     object_initialize_child(obj, "pit_0", &s->pit, TYPE_MPC5744P_PIT);
     object_initialize_child(obj, "stm_0", &s->stm, TYPE_MPC5744P_STM);
@@ -509,6 +509,11 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->sscm), 0, MPC5744P_SSCM_BASE);
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->crc), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->crc), 0, MPC5744P_CRC_BASE);
 
     /* INTC: its request goes to the core's external interrupt input */
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->intc), errp)) {
