@@ -37,3 +37,6 @@ xlnx_canfd_reset(char *path, uint32_t val) "%s: Resetting controller with value 
 mpc5744p_flexcan_tx(int mb, uint32_t id, int dlc) "MB%d id 0x%08x dlc %d"
 mpc5744p_flexcan_rx(int mb, uint32_t id, int dlc) "MB%d id 0x%08x dlc %d"
 mpc5744p_flexcan_unrouted(bool tx, bool rx) "frames held: CAN Tx on a pad %d, CAN Rx from a pad %d"
+mpc5744p_flexcan_bits_rx(uint32_t id, int dlc) "from CAN Rx: id 0x%08x dlc %d"
+mpc5744p_flexcan_arb_lost(int mb) "MB%d lost arbitration"
+mpc5744p_flexcan_bus_error(int error) "bus error %d"
