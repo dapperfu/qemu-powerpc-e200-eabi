@@ -171,6 +171,10 @@ config MPC5744P_SOC
     select MPC5744P_CTU
     select MPC5744P_SGEN
     select SPLIT_IRQ
+    select IMX_FEC
+    select MPC5744P_FLEXRAY
+    select MPC5744P_SRX
+    select MPC5744P_ZIPWIRE
     select MPC57XX_SIUL2
     select MPC57XX_DSPI
     select E200_TESTDEV

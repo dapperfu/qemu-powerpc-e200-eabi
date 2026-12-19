@@ -1161,26 +1161,28 @@ and passes T9; the LLVM fork's SPE2 intrinsic tests, compiled and run on
 None of the 20 examples uses these modules. They are here so every bus of
 the chip reaches the host (D14).
 
-- [ ] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
+- [x] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
       buffer descriptors (53.4.5, 53.5.13), the MPC5744P interrupt lines, an
       MII PHY, the IEEE 1588 timer in virtual time; `-nic`/`-netdev` on the
       board.
-- [ ] FLEXRAY_0 (F at frame level, ch. 50): `flexray-bus` and
+- [x] FLEXRAY_0 (F at frame level, ch. 50): `flexray-bus` and
       `flexray-host-socket` (D14); POC states, coldstart with one other
       node, static and dynamic segments, message buffers, receive FIFOs,
       interrupts. Symbol windows and electrical wakeup are not modelled and
       log `LOG_UNIMP`.
-- [ ] SRX_0/1 (F, ch. 51): per-channel tick calibration and drift
+- [x] SRX_0/1 (F, ch. 51): per-channel tick calibration and drift
       compensation, fast and slow serial messages, 4-bit CRC (legacy and
       recommended) and 6-bit enhanced CRC, the SAE diagnostics from injected
       pulse errors, the fast-message FIFO, DMA and interrupts; chardev input
       (D14).
-- [ ] SIPI_0 (F, ch. 47) and LFAST_0 (S, ch. 48): SIPI initiator and target
+- [x] SIPI_0 (F, ch. 47) and LFAST_0 (S, ch. 48): SIPI initiator and target
       over the D14 socket protocol, all four channels with channel 2
       streaming, CRC and timeout errors in virtual time; LFAST link state,
       ping and PLL lock only.
-- [ ] Python peers for each bus in `tests/serial-roundtrip/busproto.py`;
-      one qtest per module (T4).
+- [x] Python peers for each bus in `tests/serial-roundtrip/busproto.py`;
+      one qtest per module (T4). The peers and `busproto.py` live in
+      `tests/e200/` for now (`enet_peer.py`, `flexray_peer.py`,
+      `sent_peer.py`, `zipwire_peer.py`).
 
 Exit: for each bus, a two-QEMU test and a host-peer test pass: Ethernet
 frames echoed through `tap0` and through `-netdev stream`, FlexRay frames in
@@ -1641,6 +1643,17 @@ Still different from the board:
   a pulse generator, or another board's timer output); a second Zipwire
   device. Without one, that bus's board-side test skips, and QEMU is checked
   against the Python peer and the RM only.
+- **Q14 model choices the RM does not settle.** FlexRay: no single-node
+  start in the RM, so a lone coldstarter fails unless the fork's
+  `coldstart-alone` property is set; injected CRC errors report as syntax
+  errors; the cycle counter filter equations were lost in the text
+  extraction and use `(cycle & mask) == (value & mask)`. SENT: the CRC-6
+  bit order (SAE J2716 is not in `reference/`), the serial message
+  detector, which entry a FIFO overflow overwrites, and why GBL_STATUS has
+  no vector. SIPI: 47.5 says the target works from reset, but MCR resets
+  to disabled, so the model needs MOEN; the split of errors between the
+  Error 1 and Error 2 vectors; the halfword address bit; TOR = 0 as no
+  timeout. Check each against the board once an adapter exists.
 - **AVX-512 test host** (Q5, Q11): the build host has no AVX-512, so the
   AVX-512 BW/VL and VNNI helper variants (D11.4) cannot run there. They
   need an AVX-512 machine or an instruction emulator such as Intel SDE for

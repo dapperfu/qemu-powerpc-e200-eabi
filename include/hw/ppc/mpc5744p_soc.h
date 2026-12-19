@@ -22,7 +22,12 @@
 #include "hw/misc/mpc5744p_ctu.h"
 #include "hw/misc/mpc5744p_sgen.h"
 #include "hw/misc/mpc5744p_sscm.h"
+#include "hw/net/imx_fec.h"
+#include "hw/net/mpc5744p_flexray.h"
 #include "hw/net/mpc5744p_flexcan.h"
+#include "hw/net/mpc5744p_lfast.h"
+#include "hw/net/mpc5744p_sipi.h"
+#include "hw/net/mpc5744p_srx.h"
 #include "hw/ssi/mpc57xx_dspi.h"
 #include "hw/timer/mpc5744p_etimer.h"
 #include "hw/timer/mpc5744p_flexpwm.h"
@@ -70,6 +75,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_DSPI3_BASE         0xFBE74000
 #define MPC5744P_CAN0_BASE          0xFFEC0000
 #define MPC5744P_CAN_STRIDE         0x4000
+#define MPC5744P_ENET0_BASE         0xFC0B0000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_ETIMER0_BASE       0xFBC20000
 #define MPC5744P_ETIMER1_BASE       0xFFC24000
@@ -95,10 +101,20 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_NUM_FLEXPWM        2
 #define MPC5744P_NUM_DSPI           4
 
+/* SRX_0 and SRX_1 (7.10.5), vectors 570-575 and 582-587 (Table 7-16) */
+#define MPC5744P_SRX0_BASE          0xFFE5C000
+#define MPC5744P_SRX1_BASE          0xFBE5C000
+#define MPC5744P_NUM_SRX            2
+#define MPC5744P_IRQ_SRX0           570
+#define MPC5744P_IRQ_SRX1           582
+
 /* INTC vectors (MPC5744PRM Table 7-16) */
 /* SWT_0 and STM_0 vectors: not checked against Table 22-x locally */
 #define MPC5744P_IRQ_SWT0           32
 #define MPC5744P_IRQ_STM0_CH0       36
+#define MPC5744P_IRQ_ENET0_TIMER    216     /* then TX, RX, error */
+#define MPC5744P_IRQ_FLEXRAY0       453     /* 10 vectors, Table 7-28 */
+#define MPC5744P_FLEXRAY0_BASE      0xFFE50000
 #define MPC5744P_IRQ_PIT0_CH0       226
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
@@ -126,6 +142,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_CTU0           700     /* MRS, T0-7, FIFO0-3, ADC, ERR */
 #define MPC5744P_IRQ_CTU1           716
 #define MPC5744P_IRQ_SGEN           732
+#define MPC5744P_IRQ_SIPI0_CH0      594     /* channels 0-3 */
+#define MPC5744P_IRQ_SIPI0_ERR1     602     /* then ERR2, trigger */
+#define MPC5744P_IRQ_LFAST0_TX      605     /* then five in a row */
 #define MPC5744P_NO_KERNEL_ENTRY    UINT64_MAX
 
 struct MPC5744PSoCState {
@@ -158,7 +177,9 @@ struct MPC5744PSoCState {
     MPC5744PPITState pit;
     MPC5744PSTMState stm;
     MPC5744PFlexCANState flexcan[MPC5744P_NUM_FLEXCAN];
+    IMXFECState enet;
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
+    MPC5744PSRXState srx[MPC5744P_NUM_SRX];
     MPC5744PADCState adc[MPC5744P_NUM_ADC];
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
     MPC5744PETimerState etimer[MPC5744P_NUM_ETIMER];
@@ -167,6 +188,9 @@ struct MPC5744PSoCState {
     MPC5744PCGMState cgm;
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
+    MPC5744PFlexRayState flexray;
+    MPC5744PSIPIState sipi;
+    MPC5744PLFastState lfast;
     E200TestDevState testdev;
 };
 

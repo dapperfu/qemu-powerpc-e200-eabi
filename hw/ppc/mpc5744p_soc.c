@@ -53,6 +53,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
+#include "net/net.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
 
@@ -87,7 +88,6 @@ typedef struct {
  */
 static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "pbridge_1",  0xF8000000, 16 * KiB },
-    { "srx_1",      0xFBE5C000, 16 * KiB },
     { "fccu",       0xFBF58000, 16 * KiB },
     { "dmamux_1",   0xFBF6C000, 16 * KiB },
     { "cmu",        0xFBFB0200, 0x140 },        /* CMU_0-4 */
@@ -101,11 +101,8 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "xbic_1",     0xFC034000, 16 * KiB },
     { "eim",        0xFC07C000, 16 * KiB },
     { "dma_0",      0xFC0A0000, 16 * KiB },
-    { "enet_0",     0xFC0B0000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
-    { "flexray_0",  0xFFE50000, 16 * KiB },
-    { "srx_0",      0xFFE5C000, 16 * KiB },
     { "stcu2",      0xFFF44000, 16 * KiB },
     { "memu",       0xFFF50000, 16 * KiB },
     { "crc_0",      0xFFF64000, 16 * KiB },
@@ -116,8 +113,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     /* With IRCOSC, XOSC, PLLDIG; the MC_CGM registers are modelled */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "mc_me",      0xFFFB8000, 16 * KiB },
-    { "sipi_0",     0xFFFD0000, 16 * KiB },
-    { "lfast_0",    0xFFFD8000, 16 * KiB },
     { "c55fmc",     0xFFFE0000, 16 * KiB },
     { "bam",        MPC5744P_BAM_BASE, 16 * KiB },
 };
@@ -348,6 +343,9 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "sscm", &s->sscm, TYPE_MPC5744P_SSCM);
     object_initialize_child(obj, "intc_0", &s->intc, TYPE_MPC5744P_INTC);
     object_initialize_child(obj, "pit_0", &s->pit, TYPE_MPC5744P_PIT);
+    object_initialize_child(obj, "enet_0", &s->enet, TYPE_IMX_ENET);
+    object_initialize_child(obj, "flexray_0", &s->flexray,
+                            TYPE_MPC5744P_FLEXRAY);
     object_initialize_child(obj, "stm_0", &s->stm, TYPE_MPC5744P_STM);
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("can_%d", i);
@@ -390,10 +388,17 @@ static void mpc5744p_soc_init(Object *obj)
     }
     object_initialize_child(obj, "mc_cgm", &s->cgm, TYPE_MPC5744P_CGM);
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
+    object_initialize_child(obj, "sipi_0", &s->sipi, TYPE_MPC5744P_SIPI);
+    object_initialize_child(obj, "lfast_0", &s->lfast, TYPE_MPC5744P_LFAST);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         g_autofree char *name = g_strdup_printf("dspi_%d", i);
 
         object_initialize_child(obj, name, &s->dspi[i], TYPE_MPC57XX_DSPI);
+    }
+    for (i = 0; i < MPC5744P_NUM_SRX; i++) {
+        g_autofree char *name = g_strdup_printf("srx_%d", i);
+
+        object_initialize_child(obj, name, &s->srx[i], TYPE_MPC5744P_SRX);
     }
 }
 
@@ -930,6 +935,90 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
                 mpc5744p_intc_in(s, MPC5744P_IRQ_DSPI0 +
                                     i * MPC5744P_IRQ_DSPI_STRIDE + j));
         }
+    }
+
+    /*
+     * ENET_0: the i.MX ENET with big-endian registers and descriptors
+     * (MPC5744PRM 53.1), its own MII PHY at address 0, and -nic.
+     * Vectors: timer, transmit, receive, error and generic (Table 7-16).
+     */
+    qdev_prop_set_bit(DEVICE(&s->enet), "big-endian", true);
+    /* ENET_TIME_CLK: IRCOSC until MC_CGM gives the auxiliary clock 11 */
+    qdev_prop_set_uint32(DEVICE(&s->enet), "ptp-clock-hz",
+                         MPC5744P_IRCOSC_HZ);
+    qemu_configure_nic_device(DEVICE(&s->enet), true, NULL);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->enet), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->enet), 0, MPC5744P_ENET0_BASE);
+    for (i = 0; i < IMX_ETH_NUM_SPLIT_IRQS; i++) {
+        qdev_connect_gpio_out_named(DEVICE(&s->enet), "irq-split", i,
+            mpc5744p_intc_in(s, MPC5744P_IRQ_ENET0_TIMER + i));
+    }
+
+    /*
+     * SRX_0 and SRX_1, protocol clock IRCOSC until MC_CGM is modelled;
+     * the chardev with id "srx0" or "srx1" is the sensor side. Their
+     * "dma-req" lines wait for the DMAMUX and are left unconnected.
+     */
+    for (i = 0; i < MPC5744P_NUM_SRX; i++) {
+        static const hwaddr srx_base[MPC5744P_NUM_SRX] = {
+            MPC5744P_SRX0_BASE, MPC5744P_SRX1_BASE,
+        };
+        static const int srx_irq[MPC5744P_NUM_SRX] = {
+            MPC5744P_IRQ_SRX0, MPC5744P_IRQ_SRX1,
+        };
+        SysBusDevice *srx = SYS_BUS_DEVICE(&s->srx[i]);
+        g_autofree char *id = g_strdup_printf("srx%d", i);
+        int j;
+
+        qdev_prop_set_string(DEVICE(srx), "chardev-id-default", id);
+        qdev_connect_clock_in(DEVICE(srx), "clk", s->ircosc);
+        if (!sysbus_realize(srx, errp)) {
+            return;
+        }
+        sysbus_mmio_map(srx, 0, srx_base[i]);
+        for (j = 0; j < MPC5744P_SRX_NUM_IRQS; j++) {
+            sysbus_connect_irq(srx, j, mpc5744p_intc_in(s, srx_irq[i] + j));
+        }
+    }
+
+    /* FLEXRAY_0 (MPC5744PRM chapter 50), vectors 453-462 (Table 7-28) */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->flexray), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->flexray), 0, MPC5744P_FLEXRAY0_BASE);
+    for (i = 0; i < MPC5744P_FLEXRAY_NUM_IRQS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->flexray), i,
+                           mpc5744p_intc_in(s, MPC5744P_IRQ_FLEXRAY0 + i));
+    }
+
+    /*
+     * Zipwire: LFAST_0 and SIPI_0 (MPC5744PRM chapters 47 and 48). SIPI
+     * sends over its chardev while LFAST has the link up. The SIPI DMA
+     * requests ("dma-req") are left unconnected until DMAMUX is modelled.
+     */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->lfast), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->lfast), 0, 0xFFFD8000);
+    for (i = 0; i < MPC5744P_LFAST_NUM_IRQS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->lfast), i,
+                           mpc5744p_intc_in(s, MPC5744P_IRQ_LFAST0_TX + i));
+    }
+    object_property_set_link(OBJECT(&s->sipi), "lfast", OBJECT(&s->lfast),
+                             &error_abort);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->sipi), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->sipi), 0, 0xFFFD0000);
+    for (i = 0; i < MPC5744P_SIPI_NUM_IRQS; i++) {
+        int vector = i < MPC5744P_SIPI_IRQ_ERR1 ?
+                     MPC5744P_IRQ_SIPI0_CH0 + i :
+                     MPC5744P_IRQ_SIPI0_ERR1 + i - MPC5744P_SIPI_IRQ_ERR1;
+
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->sipi), i,
+                           mpc5744p_intc_in(s, vector));
     }
 
     mpc5744p_soc_wire_pads(s);

@@ -124,6 +124,7 @@ typedef struct DevkitMPC5744PMachineState {
     uint32_t sil_sync_timeout_ms;
     bool built;
     CanBusState *canbus[MPC5744P_NUM_FLEXCAN];
+    FlexRayBusState *flexraybus0;
 } DevkitMPC5744PMachineState;
 
 DECLARE_INSTANCE_CHECKER(DevkitMPC5744PMachineState, DEVKIT_MPC5744P_MACHINE,
@@ -333,6 +334,9 @@ static void devkit_mpc5744p_init(MachineState *machine)
         object_property_set_link(OBJECT(&dms->soc.flexcan[i]), "canbus",
                                  OBJECT(dms->canbus[i]), &error_fatal);
     }
+    /* FlexRay_0: whether the board brings its pins out is unknown */
+    object_property_set_link(OBJECT(&dms->soc.flexray), "flexraybus",
+                             OBJECT(dms->flexraybus0), &error_fatal);
     sysbus_realize(SYS_BUS_DEVICE(soc), &error_fatal);
     e200_board_wire_siul2(&dms->board, &dms->soc.siul2);
 
@@ -545,6 +549,12 @@ static void devkit_mpc5744p_instance_init(Object *obj)
     object_property_set_description(obj, "sil-sync-timeout-ms",
         "Report an ERROR when the harness leaves a SYNC unanswered this "
         "long, in milliseconds of host time (0: never)");
+    object_property_add_link(obj, "flexraybus0", TYPE_FLEXRAY_BUS,
+                             (Object **)&dms->flexraybus0,
+                             object_property_allow_set_link, 0);
+    object_property_set_description(obj, "flexraybus0",
+        "FlexRay bus for FLEXRAY_0 (-object flexray-bus); a host node "
+        "joins it with -object flexray-host-socket");
     /* canbus0 is FlexCAN_0, on the board's transceiver: -object can-bus */
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("canbus%d", i);
