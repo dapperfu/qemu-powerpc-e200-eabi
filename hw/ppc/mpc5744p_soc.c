@@ -120,7 +120,7 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "wkpu",       0xFFF98000, 16 * KiB },
     { "mc_pcu",     0xFFFA0000, 16 * KiB },     /* with PMC at +0x400 */
     { "mc_rgm",     0xFFFA8000, 16 * KiB },
-    /* With IRCOSC, XOSC, PLLDIG; the MC_CGM registers are modelled */
+    /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "mc_me",      0xFFFB8000, 16 * KiB },
     { "sipi_0",     0xFFFD0000, 16 * KiB },
@@ -268,6 +268,7 @@ static void mpc5744p_soc_init(Object *obj)
 
     s->kernel_entry = MPC5744P_NO_KERNEL_ENTRY;
     s->ircosc = clock_new(obj, "ircosc");
+    s->xosc = clock_new(obj, "xosc");
 
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
         g_autofree char *name = g_strdup_printf("linflexd_%d", i);
@@ -479,16 +480,23 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     memory_region_add_subregion(sysmem, MPC5744P_DMEM_BASE, &s->dmem);
 
     /*
-     * Clocks: IRCOSC is fixed. MC_CGM gives the auxiliary clock 0 outputs
-     * (MOTC_CLK for FlexPWM); XOSC and PLLDIG are not modelled yet.
+     * Clocks: IRCOSC and the board's crystal are fixed. MC_CGM, with XOSC
+     * and PLLDIG, gives the system clock and the auxiliary clock 0 outputs
+     * (MOTC_CLK for FlexPWM).
      */
     clock_set_hz(s->ircosc, MPC5744P_IRCOSC_HZ);
+    clock_set_hz(s->xosc, MPC5744P_XOSC_HZ);
     qdev_connect_clock_in(DEVICE(&s->cgm), "ircosc", s->ircosc);
+    qdev_connect_clock_in(DEVICE(&s->cgm), "xosc", s->xosc);
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->cgm), errp)) {
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 0,
                     MPC5744P_CGM_BASE + MPC5744P_CGM_OFFSET);
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 1,
+                    MPC5744P_CGM_BASE + MPC5744P_XOSC_OFFSET);
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 2,
+                    MPC5744P_CGM_BASE + MPC5744P_PLLDIG_OFFSET);
 
     /* Peripherals */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
@@ -517,6 +525,8 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->intc), 0, MPC5744P_INTC_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->intc), 0,
                        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_INT));
+    qdev_connect_gpio_out_named(DEVICE(&s->cgm), "xosc-irq", 0,
+                                mpc5744p_intc_in(s, MPC5744P_IRQ_XOSC));
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {

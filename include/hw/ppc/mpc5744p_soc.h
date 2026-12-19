@@ -72,6 +72,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_TESTDEV_BASE       0xFFF70000
 
 #define MPC5744P_IRCOSC_HZ          16000000
+/* The DEVKIT-MPC5744P crystal (plan D7) */
+#define MPC5744P_XOSC_HZ            40000000
 
 #define MPC5744P_NUM_LINFLEXD       2
 #define MPC5744P_NUM_FLEXCAN        3
@@ -80,6 +82,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 
 /* INTC vectors (MPC5744PRM Table 7-16) */
 #define MPC5744P_IRQ_PIT0_CH0       226
+#define MPC5744P_IRQ_XOSC           242
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
 #define MPC5744P_IRQ_DSPI_STRIDE    9
@@ -108,6 +111,7 @@ struct MPC5744PSoCState {
 
     PowerPCCPU *cpu;
     Clock *ircosc;
+    Clock *xosc;
 
     MemoryRegion utest;
     MemoryRegion dflash;
