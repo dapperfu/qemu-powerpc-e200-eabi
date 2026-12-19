@@ -304,6 +304,9 @@ source macio/Kconfig
 config QCOM_QDSP6SS_CLK
     bool
 
+config MPC5744P_FCCU
+    bool
+
 config MPC5744P_CRC
     bool
 
