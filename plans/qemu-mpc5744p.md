@@ -1111,11 +1111,14 @@ Exit: `LINFlexD_UART`, `LINFlexD_LIN_Master`/`Slave` (two instances),
 - [ ] TSENS (ch. 37): temperature property to ADC channel values through
       the chapter's formula and the UTEST calibration words; a default
       UTEST image with documented placeholder constants.
-- [ ] eTimer_0-2 (F, ch. 39): count, compare, capture, interrupts; capture
-      inputs from SIUL2 pins or another timer's output.
-- [ ] FlexPWM_0/1 (ch. 40), SGEN_0 (ch. 38), CTU_0/1 (ch. 41): registers,
+- [x] eTimer_0-2 (F, ch. 39): count, compare, capture, interrupts; capture
+      inputs from SIUL2 pins or another timer's output (fc1d17c303,
+      c711dd9652; PWM on J5-1 in the SIL test, 6a7b0cc3e1).
+- [x] FlexPWM_0/1 (ch. 40), SGEN_0 (ch. 38), CTU_0/1 (ch. 41): registers,
       counters, reload and interrupts; outputs as GPIO edges where an
-      example observes them.
+      example observes them (CTU b56205404d, SGEN 19aa4deee3, FlexPWM
+      OUT_TRIG 14230c6974, ADC results to the CTU bab10b731a, SoC and
+      analog pads c711dd9652). SGEN has no waveform (Open items).
 
 Exit: `ADC`, `TSENS`, `eTimer`, `eTimer_Freq_Measurement` and
 `SGEN_FlexPWM` run.
@@ -1315,7 +1318,7 @@ serial boot, spike S1 if it was deferred.
 | DSPI_0-3 | 0xFFE70000, 0xFFE74000, 0xFBE70000, 0xFBE74000 | 49 | F | Q8 | SPI, SPI_DMA |
 | CAN_0-2 | 0xFFEC0000, 0xFFEC4000, 0xFFEC8000 | 45 | F | Q8 | FlexCAN |
 | ADC_0-3, TSENS | 0xFBE00000, 0xFFE04000, 0xFBE08000, 0xFFE0C000 | 35-37 | F | Q9 | ADC, TSENS |
-| ETIMER_0-2 | 0xFBC20000, 0xFFC24000, 0xFBC28000 | 39 | F | Q9 | eTimer, eTimer_Freq |
+| ETIMER_0-2 | 0xFBC20000, 0xFFC24000, 0xFBC28000 | 39 | F (done) | Q9 | eTimer, eTimer_Freq |
 | FlexPWM_0/1, SGEN_0, CTU_0/1 | 0xFBC00000/0xFFC04000, 0xFBC40000, 0xFBC10000/0xFFC14000 | 40, 38, 41 | F (partial) | Q9 | SGEN_FlexPWM |
 | FCCU, MEMU, EIM | 0xFBF58000, 0xFFF50000, 0xFC07C000 | 69, 68, 24 | F | Q10 | FCCU, FLASH_ECC |
 | C55FMC | 0xFFFE0000 | 32 | F | Q10 | FLASH_ECC |
@@ -1662,6 +1665,18 @@ Still different from the board:
 - **`e_sc` and `se_rfgi`** appear in PowerISA 2.07B Book VLE but in none of
   the e200 manuals (`plans/ppc-vle-e200.md` Open items); all three models
   treat them as illegal.
+- **SGEN output frequency.** Equation 16 of 38.4 (output frequency from
+  IOFREQ and SGEN_CLK) is an image missing from the manual's text; the
+  model exposes IOFREQ only. Read it from the PDF page or measure on the
+  board.
+- **CTU ETIMERx_TRG.** The manual names no consumer of the CTU's
+  ETIMER0_TRG/ETIMER1_TRG outputs on the MPC5744P (the eTimer AUX inputs
+  are not listed in chapter 7 either); both are unconnected.
+- **CTU details.** Whether a TGSISR_RE write loads at once (modelled so),
+  and what a command for an ADC with CTUEN clear does (the list waits).
+- **eTimer details.** A capture into a full FIFO (dropped), ICF with more
+  than CFWM entries, OUTMODE 5/6 on a rising edge, and OUTMODE 4 against
+  CMPMODE: the code follows the most literal reading; check on the board.
 - **Not modelled:** the lockstep checker core (its only visible effect is
   through FCCU fault injection, which Q10 models directly), Nexus/JTAG,
   cache contents and timing, BAM serial boot, DCF records beyond defaults.
