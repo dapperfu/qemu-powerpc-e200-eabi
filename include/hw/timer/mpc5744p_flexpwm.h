@@ -56,6 +56,15 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PFlexPWMState, MPC5744P_FLEXPWM)
 #define MPC5744P_FLEXPWM_PWMX_IN        "pwm-x-in"
 #define MPC5744P_FLEXPWM_EXT_SYNC       "ext-sync"
 #define MPC5744P_FLEXPWM_MASTER_RELOAD  "master-reload"
+/*
+ *   "out-trig0", "out-trig1"   (out, one for each submodule) OUT_TRIG0 and
+ *                              OUT_TRIG1: a pulse when the counter matches
+ *                              VAL0/2/4 or VAL1/3/5 with TCTRL[OUT_TRIG_EN]
+ *                              set (40.3.15); they go to the CTU inputs
+ *                              PWM_ODD_n and PWM_EVEN_n (Table 7-26)
+ */
+#define MPC5744P_FLEXPWM_OUT_TRIG0      "out-trig0"
+#define MPC5744P_FLEXPWM_OUT_TRIG1      "out-trig1"
 
 /* Outputs of a submodule, in the order of the lines above */
 enum {
@@ -133,6 +142,7 @@ struct MPC5744PFlexPWMState {
     qemu_irq irq[MPC5744P_FLEXPWM_NUM_IRQS];
     qemu_irq out[MPC5744P_FLEXPWM_NUM_OUTS][MPC5744P_FLEXPWM_NUM_SUB];
     qemu_irq master_reload;
+    qemu_irq out_trig[2][MPC5744P_FLEXPWM_NUM_SUB];
     const char *name;
 
     MPC5744PFlexPWMSub sub[MPC5744P_FLEXPWM_NUM_SUB];
