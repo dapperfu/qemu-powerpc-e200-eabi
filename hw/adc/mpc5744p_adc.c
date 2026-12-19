@@ -34,7 +34,8 @@
  *   - CTU triggers (36.5.1.3): with MCR[CTUEN] a rising edge of GPIO input
  *     "ctu-trigger" n converts channel n once, ahead of the chains (which
  *     wait one conversion time), with CDR[RESULT] = 2, ISR[EOCTU] and
- *     MSR[CTUSTART] while it runs. The CTU itself is not modelled;
+ *     MSR[CTUSTART] while it runs. The result also goes to the CTU, through
+ *     the sink mpc5744p_adc_set_ctu_sink() sets;
  *   - DMA (36.5.4): DMAE[DMAEN] and DMAR0 make a conversion of a selected
  *     channel raise GPIO output "dma-req". With DMAE[DCLR] = 1 the read of
  *     that channel's CDR clears it, otherwise the DMA controller's
@@ -345,6 +346,24 @@ static bool adc_next(MPC5744PADCState *s, bool store)
     return adc_busy(s);
 }
 
+/* The CTU conversion is over: store it and hand the result to the CTU */
+static void adc_ctu_done(MPC5744PADCState *s)
+{
+    adc_store(s, s->ctu_ch, RESULT_CTU);
+    REG(s, A_ISR) |= ISR_EOCTU;
+    s->ctu_active = false;
+    if (s->ctu_sink) {
+        s->ctu_sink(s->ctu_opaque, s->ctu_ch, adc_sample(s, s->ctu_ch));
+    }
+}
+
+void mpc5744p_adc_set_ctu_sink(MPC5744PADCState *s, MPC5744PADCCTUSink fn,
+                               void *opaque)
+{
+    s->ctu_sink = fn;
+    s->ctu_opaque = opaque;
+}
+
 /* Do the conversions that ended since the registers were last looked at */
 static void adc_run(MPC5744PADCState *s)
 {
@@ -365,9 +384,7 @@ static void adc_run(MPC5744PADCState *s)
         }
     }
     if (s->ctu_active && s->ctu_end <= MIN(now, s->conv_end)) {
-        adc_store(s, s->ctu_ch, RESULT_CTU);
-        REG(s, A_ISR) |= ISR_EOCTU;
-        s->ctu_active = false;
+        adc_ctu_done(s);
     }
     while (adc_busy(s) && s->conv_end <= now) {
         if (adc_next(s, true)) {
@@ -375,9 +392,7 @@ static void adc_run(MPC5744PADCState *s)
         }
     }
     if (s->ctu_active && s->ctu_end <= now) {
-        adc_store(s, s->ctu_ch, RESULT_CTU);
-        REG(s, A_ISR) |= ISR_EOCTU;
-        s->ctu_active = false;
+        adc_ctu_done(s);
     }
 }
 
@@ -403,7 +418,8 @@ static void adc_update(MPC5744PADCState *s)
 
     /*
      * Run a timer while something that a conversion ends could raise is
-     * awaited: an interrupt, a DMA request or a watchdog.
+     * awaited: an interrupt, a DMA request or a watchdog; and while the
+     * CTU awaits a result.
      */
     wanted = ((wanted || ctu_wanted) && !level) ||
              (REG(s, A_WTIMR) && REG(s, A_CWENR0) && !wd) ||
@@ -416,6 +432,10 @@ static void adc_update(MPC5744PADCState *s)
         if (s->ctu_active) {
             next = MIN(next, s->ctu_end);
         }
+    }
+    /* A CTU waits for the result of its conversion */
+    if (s->ctu_active && s->ctu_sink) {
+        next = MIN(next, s->ctu_end);
     }
     if (next != INT64_MAX) {
         timer_mod(&s->timer, next);

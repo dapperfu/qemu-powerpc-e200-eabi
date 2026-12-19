@@ -17,6 +17,9 @@
 #define TYPE_MPC5744P_ADC "mpc5744p-adc"
 OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PADCState, MPC5744P_ADC)
 
+/* Where the result of a CTU-triggered conversion goes: the CTU's FIFOs */
+typedef void (*MPC5744PADCCTUSink)(void *opaque, unsigned ch, uint16_t data);
+
 #define MPC5744P_ADC_MMIO_SIZE      0x4000
 #define MPC5744P_ADC_NUM_REGS       (0x400 / 4)
 #define MPC5744P_ADC_NUM_CHANNELS   16
@@ -60,6 +63,12 @@ struct MPC5744PADCState {
     /* The channel whose result the DMA request is for */
     uint8_t dma_ch;
     bool dma_pending;
+    /* The CTU that triggers this ADC, told each CTU result */
+    MPC5744PADCCTUSink ctu_sink;
+    void *ctu_opaque;
 };
+
+void mpc5744p_adc_set_ctu_sink(MPC5744PADCState *s, MPC5744PADCCTUSink fn,
+                               void *opaque);
 
 #endif
