@@ -15,6 +15,8 @@
 #include "hw/core/clock.h"
 #include "hw/adc/mpc5744p_adc.h"
 #include "hw/char/mpc5744p_linflexd.h"
+#include "hw/dma/mpc5744p_dmamux.h"
+#include "hw/dma/mpc5744p_edma.h"
 #include "hw/gpio/mpc57xx_siul2.h"
 #include "hw/intc/mpc5744p_intc.h"
 #include "hw/misc/e200_testdev.h"
@@ -74,6 +76,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_LINFLEXD0_BASE     0xFBE84000
 #define MPC5744P_LINFLEXD1_BASE     0xFFE90000
 #define MPC5744P_FLEXPWM0_BASE      0xFBC00000
+#define MPC5744P_EDMA0_BASE         0xFC0A0000
+#define MPC5744P_DMAMUX0_BASE       0xFFF6C000
+#define MPC5744P_DMAMUX1_BASE       0xFBF6C000
 #define MPC5744P_INTC_BASE          0xFC040000
 #define MPC5744P_SWT0_BASE          0xFC050000
 #define MPC5744P_ADC0_BASE          0xFBE00000
@@ -152,6 +157,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_ENET0_TIMER    216     /* then TX, RX, error */
 #define MPC5744P_IRQ_FLEXRAY0       453     /* 10 vectors, Table 7-28 */
 #define MPC5744P_FLEXRAY0_BASE      0xFFE50000
+#define MPC5744P_IRQ_EDMA_ERR       52
+#define MPC5744P_IRQ_EDMA_CH0       53
 #define MPC5744P_IRQ_PIT0_CH0       226
 #define MPC5744P_IRQ_XOSC           242
 #define MPC5744P_IRQ_MC_ME_SAFE     251     /* to 254 */
@@ -222,6 +229,8 @@ struct MPC5744PSoCState {
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
     MPC5744PSRXState srx[MPC5744P_NUM_SRX];
     MPC5744PADCState adc[MPC5744P_NUM_ADC];
+    MPC5744PEDMAState edma;
+    MPC5744PDMAMUXState dmamux[2];
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
     MPC5744PETimerState etimer[MPC5744P_NUM_ETIMER];
     MPC5744PCTUState ctu[MPC5744P_NUM_CTU];

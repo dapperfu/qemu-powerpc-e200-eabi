@@ -1496,6 +1496,10 @@ static void linflexd_init(Object *obj)
     s->tx_routed = true;
     s->rx_routed = true;
     qdev_init_gpio_out_named(DEVICE(obj), &s->txd, MPC5744P_LINFLEXD_TXD, 1);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->dma_tx,
+                             MPC5744P_LINFLEXD_DMA_TX, 1);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->dma_rx,
+                             MPC5744P_LINFLEXD_DMA_RX, 1);
     qdev_init_gpio_in_named(DEVICE(obj), linflexd_set_tx_routed,
                             MPC5744P_LINFLEXD_TXD_ROUTED, 1);
     qdev_init_gpio_in_named(DEVICE(obj), linflexd_set_rx_routed,

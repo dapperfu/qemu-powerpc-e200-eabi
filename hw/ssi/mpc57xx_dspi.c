@@ -45,8 +45,8 @@
  * SCK period after the classic sample point, as if the slave's output
  * delay covered MCR[SMPL_PT], since pads and traces have no delay here;
  * a continuous (CONT) frame starts after the PCS to SCK delay as the first
- * one does; the TFFF and RFDF flags follow the FIFO levels, the DMA
- * acknowledgement that would clear them not being modelled (no eDMA).
+ * one does; the TFFF and RFDF flags, and their DMA requests, follow the
+ * FIFO levels: the eDMA fills PUSHR or drains POPR until they change.
  *
  * Not modelled, and reported with LOG_UNIMP: slave mode (MCR[MSTR] = 0),
  * the continuous SCK (MCR[CONT_SCKE]), debug mode (MCR[FRZ]) and the

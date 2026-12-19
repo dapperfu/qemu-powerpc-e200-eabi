@@ -40,6 +40,13 @@ enum {
 #define MPC5744P_LINFLEXD_TXD_ROUTED    "txd-routed"
 #define MPC5744P_LINFLEXD_RXD_ROUTED    "rxd-routed"
 
+/*
+ * The DMA requests of the UART (52.3.5.7, 52.3.5.8), for the DMAMUX.
+ * They need UART FIFO mode, which is not modelled: both stay low.
+ */
+#define MPC5744P_LINFLEXD_DMA_TX        "dma-tx"
+#define MPC5744P_LINFLEXD_DMA_RX        "dma-rx"
+
 struct MPC5744PLinFlexDState {
     SysBusDevice parent_obj;
 
@@ -47,6 +54,8 @@ struct MPC5744PLinFlexDState {
     CharFrontend chr;
     qemu_irq irq[MPC5744P_LINFLEXD_NUM_IRQS];
     qemu_irq txd;
+    qemu_irq dma_tx;
+    qemu_irq dma_rx;
     bool tx_routed;
     bool rx_routed;
     const char *name;   /* QOM child name, for traces and logs */

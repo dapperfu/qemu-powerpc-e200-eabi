@@ -90,16 +90,13 @@ typedef struct {
  */
 static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "pbridge_1",  0xF8000000, 16 * KiB },
-    { "dmamux_1",   0xFBF6C000, 16 * KiB },
     { "pbridge_0",  0xFC000000, 16 * KiB },
     { "xbar_0",     0xFC004000, 16 * KiB },
     { "pram",       0xFC020000, 16 * KiB },
     { "pcm",        0xFC028000, 16 * KiB },
     { "pflash",     0xFC030000, 16 * KiB },
-    { "dma_0",      0xFC0A0000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
-    { "dmamux_0",   0xFFF6C000, 16 * KiB },
     /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "c55fmc",     0xFFFE0000, 16 * KiB },
@@ -474,6 +471,13 @@ static void mpc5744p_soc_init(Object *obj)
 
         object_initialize_child(obj, name, &s->dspi[i], TYPE_MPC57XX_DSPI);
     }
+    object_initialize_child(obj, "dma_0", &s->edma, TYPE_MPC5744P_EDMA);
+    for (i = 0; i < 2; i++) {
+        g_autofree char *name = g_strdup_printf("dmamux_%d", i);
+
+        object_initialize_child(obj, name, &s->dmamux[i],
+                                TYPE_MPC5744P_DMAMUX);
+    }
     for (i = 0; i < MPC5744P_NUM_SRX; i++) {
         g_autofree char *name = g_strdup_printf("srx_%d", i);
 
@@ -709,6 +713,84 @@ static bool mpc5744p_soc_init_rom(MPC5744PSoCState *s, MemoryRegion *mr,
     /* Erased flash reads as all ones */
     memset(memory_region_get_ram_ptr(mr), 0xff, size);
     memory_region_add_subregion(get_system_memory(), base, mr);
+    return true;
+}
+
+/* Route a DMA request output of @dev to source slot @slot of DMAMUX_@mux */
+static void mpc5744p_dma_slot(MPC5744PSoCState *s, int mux, int slot,
+                              DeviceState *dev, const char *line)
+{
+    qdev_connect_gpio_out_named(dev, line, 0,
+        qdev_get_gpio_in_named(DEVICE(&s->dmamux[mux]),
+                               MPC5744P_DMAMUX_SLOT, slot));
+}
+
+/*
+ * DMA_0 and DMAMUX_0/1 (7.4.7, 7.4.8): DMAMUX_0 feeds channels 0-15,
+ * DMAMUX_1 channels 16-31, with the source slots of Tables 7-18 and 7-19
+ * whose modules have DMA requests. The ADC model has no DMA request yet
+ * and the PIT no trigger outputs (Table 7-17): neither is wired.
+ */
+static bool mpc5744p_soc_realize_dma(MPC5744PSoCState *s, Error **errp)
+{
+    static const hwaddr mux_base[2] = {
+        MPC5744P_DMAMUX0_BASE, MPC5744P_DMAMUX1_BASE,
+    };
+    /* The first always-on slot of each DMAMUX */
+    static const uint8_t mux_always[2] = { 24, 28 };
+    /* DSPI_n TFFF and RFDF: DSPI_2/3 on DMAMUX_0, DSPI_0/1 on DMAMUX_1 */
+    static const int dspi_mux[MPC5744P_NUM_DSPI] = { 1, 1, 0, 0 };
+    static const int dspi_slot[MPC5744P_NUM_DSPI] = { 1, 3, 1, 3 };
+    /* LINFlexD_0 on DMAMUX_0 slots 20/21, LINFlexD_1 on DMAMUX_1 14/15 */
+    static const int lin_mux[MPC5744P_NUM_LINFLEXD] = { 0, 1 };
+    static const int lin_slot[MPC5744P_NUM_LINFLEXD] = { 20, 14 };
+    SysBusDevice *edma = SYS_BUS_DEVICE(&s->edma);
+    int i, j;
+
+    object_property_set_link(OBJECT(edma), "dma-mr",
+                             OBJECT(get_system_memory()), &error_abort);
+    if (!sysbus_realize(edma, errp)) {
+        return false;
+    }
+    sysbus_mmio_map(edma, 0, MPC5744P_EDMA0_BASE);
+    for (i = 0; i < MPC5744P_EDMA_NUM_CH; i++) {
+        sysbus_connect_irq(edma, i,
+                           mpc5744p_intc_in(s, MPC5744P_IRQ_EDMA_CH0 + i));
+    }
+    sysbus_connect_irq(edma, MPC5744P_EDMA_IRQ_ERR,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_EDMA_ERR));
+
+    for (i = 0; i < 2; i++) {
+        DeviceState *mux = DEVICE(&s->dmamux[i]);
+
+        qdev_prop_set_uint8(mux, "always-first", mux_always[i]);
+        if (!sysbus_realize(SYS_BUS_DEVICE(mux), errp)) {
+            return false;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(mux), 0, mux_base[i]);
+        for (j = 0; j < MPC5744P_DMAMUX_NUM_CH; j++) {
+            int ch = i * MPC5744P_DMAMUX_NUM_CH + j;
+
+            qdev_connect_gpio_out_named(mux, MPC5744P_DMAMUX_REQUEST, j,
+                qdev_get_gpio_in_named(DEVICE(edma), MPC5744P_EDMA_DMA_REQ,
+                                       ch));
+            qdev_connect_gpio_out_named(DEVICE(edma), MPC5744P_EDMA_DMA_ACK,
+                ch, qdev_get_gpio_in_named(mux, MPC5744P_DMAMUX_ACK, j));
+        }
+    }
+
+    for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
+        mpc5744p_dma_slot(s, dspi_mux[i], dspi_slot[i],
+                          DEVICE(&s->dspi[i]), MPC57XX_DSPI_DMA_TX);
+        mpc5744p_dma_slot(s, dspi_mux[i], dspi_slot[i] + 1,
+                          DEVICE(&s->dspi[i]), MPC57XX_DSPI_DMA_RX);
+    }
+    for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
+        mpc5744p_dma_slot(s, lin_mux[i], lin_slot[i],
+                          DEVICE(&s->linflexd[i]), MPC5744P_LINFLEXD_DMA_TX);
+        mpc5744p_dma_slot(s, lin_mux[i], lin_slot[i] + 1,
+                          DEVICE(&s->linflexd[i]), MPC5744P_LINFLEXD_DMA_RX);
+    }
     return true;
 }
 
@@ -1215,6 +1297,10 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
 
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->sipi), i,
                            mpc5744p_intc_in(s, vector));
+    }
+
+    if (!mpc5744p_soc_realize_dma(s, errp)) {
+        return;
     }
 
     mpc5744p_soc_wire_pads(s);
