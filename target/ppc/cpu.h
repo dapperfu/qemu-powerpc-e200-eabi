@@ -2057,6 +2057,9 @@ void ppc_compat_add_property(Object *obj, const char *name,
 #define SPR_BOOKE_MCSRR1      (0x23B)
 #define SPR_DBAT6U            (0x23C)
 #define SPR_BOOKE_MCSR        (0x23C)
+/* e200 fork: MCSR syndrome bits of the input pins (e200z4RM Table 2-7) */
+#define MCSR_E200_MCP         0x80000000u
+#define MCSR_E200_NMI         0x00100000u
 #define SPR_DBAT6L            (0x23D)
 #define SPR_Exxx_MCAR         (0x23D)
 #define SPR_DBAT7U            (0x23E)
@@ -2456,6 +2459,7 @@ void ppc_compat_add_property(Object *obj, const char *name,
 #define E500_L2CSR0_L2LFC   (1 << 10)   /* L2 cache lock flash clear */
 
 /* HID0 bits */
+#define HID0_E200_EMCP      (1u << 31)  /* e200 fork: p_mcp_b enable */
 #define HID0_DEEPNAP        (1 << 24)           /* pre-2.06 */
 #define HID0_DOZE           (1 << 23)           /* pre-2.06 */
 #define HID0_NAP            (1 << 22)           /* pre-2.06 */
@@ -2735,6 +2739,12 @@ enum {
     PPCE500_INPUT_CINT       = 3,
     PPCE500_INPUT_INT        = 4,
     PPCE500_INPUT_DEBUG      = 6,
+    /*
+     * e200 fork: the transition-sensitive p_mcp_b and p_nmi_b inputs
+     * (e200z4RM 13.3.9.3, 13.3.9.8), active high here
+     */
+    PPCE500_INPUT_E200_MCP   = 7,
+    PPCE500_INPUT_E200_NMI   = 8,
     PPCE500_INPUT_NB,
 };
 
@@ -2822,6 +2832,7 @@ enum {
     PPC_INTERRUPT_HDOORBELL = 0x20000, /* Hypervisor Doorbell interrupt       */
     PPC_INTERRUPT_HVIRT     = 0x40000, /* Hypervisor virtualization interrupt */
     PPC_INTERRUPT_EBB       = 0x80000, /* Event-based Branch exception        */
+    PPC_INTERRUPT_NMI       = 0x100000, /* e200 non-maskable interrupt (fork) */
 };
 
 /* Processor Compatibility mask (PCR) */
