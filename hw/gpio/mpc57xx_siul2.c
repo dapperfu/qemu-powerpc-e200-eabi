@@ -914,8 +914,8 @@ static void siul2_init(Object *obj)
 
 static const VMStateDescription vmstate_siul2 = {
     .name = TYPE_MPC57XX_SIUL2,
-    .version_id = 3,
-    .minimum_version_id = 3,
+    .version_id = 4,
+    .minimum_version_id = 4,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(disr, MPC57xxSIUL2State),
         VMSTATE_UINT32(direr, MPC57xxSIUL2State),
