@@ -1445,6 +1445,12 @@ and XCP on FlexCAN_0, ADC_1 channel 6).
   allow-list of D3. Not done: ESR[VLEMI], `se_dnh`/`e_dnh`, `se_illegal` as
   a debug event, the disassembler, a `tests/e200` VLE image.
 - `hw/intc/mpc5744p_intc.c`: software vector mode only.
+  Software vector mode is complete for the RTOS tick (2026-12-19): the
+  qtest `mpc5744p-pit/rtos-tick` runs PIT_0 channel 0 through vector 226
+  with IACKR/EOIR, a lower-priority software-interrupt yield that the tick
+  preempts, 1000 periods without a lost tick, and `ldval-next-reload`
+  checks that a new LDVAL applies at the next reload. Hardware vector
+  mode, chained PIT channels, STM and SWT interrupt mode stay open.
 - `hw/timer/mpc5744p_pit.c`: clocked by a fixed `clock-frequency` property
   (40 MHz) until MC_CGM exists (Q6).
 - `hw/net/can/mpc5744p_flexcan.c`: written new, because

@@ -104,8 +104,16 @@ static uint64_t pit_read(void *opaque, hwaddr addr, unsigned size)
         if (!pit_running(c)) {
             return c->ldval;
         }
-        /* The ptimer counts LDVAL + 1 .. 1, the PIT LDVAL .. 0 */
-        return ptimer_get_count(c->timer) - 1;
+        /*
+         * The ptimer counts LDVAL + 1 .. 1, the PIT LDVAL .. 0. At the
+         * instant of a reload the ptimer can read 0: that is the PIT's 0,
+         * not a wrap to 0xFFFFFFFF.
+         */
+        {
+            uint64_t cnt = ptimer_get_count(c->timer);
+
+            return cnt ? cnt - 1 : 0;
+        }
     case CH_TCTRL:
         return c->tctrl;
     default:
