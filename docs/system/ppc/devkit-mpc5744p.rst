@@ -112,6 +112,52 @@ ADC_0 to ADC_3 (``adc_0`` ... ``adc_3``)
   Calibration and the self test end at once and pass; ``ADC_ER`` is never
   raised.
 
+FCCU (``fccu``)
+  NORMAL, CONFIG, ALARM and FAULT with the ``CTRLK``/``NCFK`` keys, the
+  operations of ``CTRL[OPR]``, the configuration time-out, the NCF
+  status, the fake faults of ``NCFF``, the alarm time-out, and the alarm
+  and configuration time-out interrupts (vectors 488 and 489). The 75 NCF
+  inputs are GPIO inputs ``ncf[0-74]``; MEMU, STCU2 and XBIC_0/1 drive
+  theirs, and a SIL harness can assert any of them (``fccu:ncf:N``,
+  :doc:`e200-sil`). EOUT drives the FCCU_F0 and FCCU_F1 nets (dual-rail,
+  time switching, bistable and the test modes), which J171 takes to the
+  SBC. A reset reaction (short or long functional reset, chosen per NCF
+  in ``NCFS_CFG``) resets the machine. On the chip an SWT_0 reset is
+  NCF[14] with a reset reaction; here SWT_0 is not yet wired to the
+  FCCU and resets the machine itself (``-action watchdog``), so NCF[14]
+  is raised only by a harness or ``NCFF``. Clocked at
+  16 MHz (IRCOSC). Not modelled: the NMI to the core, high impedance on
+  EOUT (driven low), the glitch filter, slow switching.
+
+MEMU (``memu``), EIM (``eim``)
+  The system RAM, peripheral RAM and flash reporting tables, their
+  overflow flags, and NCF[15-23]. RAM and flash ECC are not modelled, so
+  errors come only from EIM: enabling an EIM channel that flips bits
+  reports one error against peripheral RAM at once (one bit correctable,
+  more uncorrectable), instead of on the next access.
+
+STCU2 (``stcu2``)
+  The keys and registers. Self-test passes at once: there are no gates or
+  RAM cells in QEMU that LBIST or MBIST could find faulty, so every
+  signature matches, as on a good chip. The results of the startup test
+  read as passed out of reset; a shutdown test run by ``RUNSW`` ends at
+  once, passed. The reset at the end of a shutdown test is not wired.
+
+CRC_0 (``crc``)
+  Three contexts, CRC-CCITT, CRC-32 and CRC-8, the input and output swaps
+  and the output inversion, bit-exact, fed 8, 16 or 32 bits at a time.
+
+SMPU_0 (``smpu_0``)
+  Region descriptors and per-master rights, enforced on the core's
+  accesses (qtest's included): a refused access sets ``CESR0[MERR]``,
+  ``EAR``/``EDR`` and gives a bus error, which the e200 model does not yet
+  turn into a machine check (a load reads 0, a store is dropped). The
+  loader and the boot search are not checked.
+
+XBIC_0, XBIC_1 (``xbic_0``, ``xbic_1``)
+  Registers; the crossbar never corrupts a transfer, so only the error
+  injection of ``EIR`` reports an error, to NCF[38] and NCF[59].
+
 Also modelled: SIUL2 (GPIO, pad muxing, external interrupts), LINFlexD_0
 and LINFlexD_1, FlexCAN_0 to FlexCAN_2, DSPI_0 to DSPI_3, FlexPWM_0 and
 FlexPWM_1, and SSCM's boot search.
