@@ -156,6 +156,7 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files(
 system_ss.add(when: 'CONFIG_MSF2', if_true: files('msf2-sysreg.c'))
 system_ss.add(when: 'CONFIG_NRF51_SOC', if_true: files('nrf51_rng.c'))
 system_ss.add(when: 'CONFIG_MPC5744P_FCCU', if_true: files('mpc5744p_fccu.c'))
+system_ss.add(when: 'CONFIG_MPC5744P_SMPU', if_true: files('mpc5744p_smpu.c'))
 system_ss.add(when: 'CONFIG_MPC5744P_CRC', if_true: files('mpc5744p_crc.c'))
 system_ss.add(when: 'CONFIG_MPC5744P_SSCM', if_true: files('mpc5744p_sscm.c'))
 system_ss.add(when: 'CONFIG_MPC5744P_CGM', if_true: files('mpc5744p_cgm.c'))
