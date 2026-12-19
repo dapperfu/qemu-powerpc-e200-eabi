@@ -97,7 +97,7 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "pflash",     0xFC030000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
-    /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
+    /* IRCOSC, XOSC, PLLDIG and MC_CGM are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "c55fmc",     0xFFFE0000, 16 * KiB },
     { "bam",        MPC5744P_BAM_BASE, 16 * KiB },
@@ -884,6 +884,8 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
                     MPC5744P_CGM_BASE + MPC5744P_XOSC_OFFSET);
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 2,
                     MPC5744P_CGM_BASE + MPC5744P_PLLDIG_OFFSET);
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 3,
+                    MPC5744P_CGM_BASE + MPC5744P_IRCOSC_OFFSET);
 
     /* Peripherals */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {

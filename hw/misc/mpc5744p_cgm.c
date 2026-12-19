@@ -1,5 +1,5 @@
 /*
- * MPC5744P Clock Generation Module (MC_CGM), XOSC and PLLDIG
+ * MPC5744P Clock Generation Module (MC_CGM), IRCOSC, XOSC and PLLDIG
  *
  * e200 fork only (github.com/dapperfu/qemu, branch e200-vle-mpc5744p);
  * not an upstream QEMU file. Written with AI assistance; under
@@ -8,7 +8,8 @@
  *
  * Reference: reference/MPC5744PRM.pdf
  * Revision: Rev. 6, 06/2016
- * Section: 27.3 (MC_CGM), 25.5 and 25.7.2 (PLLDIG), 28.3.1 (XOSC_CTL),
+ * Section: 27.3 (MC_CGM), 29.3.1 (IRCOSC_CTL), 25.5 and 25.7.2
+ * (PLLDIG), 28.3.1 (XOSC_CTL),
  * 13.4-13.5 (default clocks, PLL and XOSC reset values, PLL bring-up),
  * 59.4.3.13 (system clock switching)
  * Table: 13-1 (MOTC_CLK, SGEN_CLK and ADC_CLK come from auxiliary clock 0
@@ -40,6 +41,11 @@
  *     with SWTRG 001 after a switch by MC_ME, 100 after SAFE or a reset
  *     and 000 after power-on (27.3.11). System clock divider 0 gives
  *     PBRIDGEx_CLK; it resets to divide by 2 (13.4, 27.3.12).
+ *   - IRCOSC_CTL (29.3.1) keeps USER_TRIM and the reserved fields that
+ *     "return the previously written value" (bits 7 and 19-23); bit 26
+ *     is write-1-to-clear and reads 0 here. The step of a trim, dfTRIM,
+ *     is in the Data Sheet and not the manual, so a trim leaves IRCOSC
+ *     at 16 MHz and is logged as LOG_UNIMP.
  *   - Not modelled, and logged as LOG_UNIMP: frequency modulation
  *     (PLL1FM[MODEN]; the PLL runs at its nominal frequency), loss of
  *     lock and loss of clock (PLLnSR[LOLF] never sets), a divider change
@@ -475,6 +481,57 @@ static const MemoryRegionOps cgm_ops = {
     },
 };
 
+/* IRCOSC_CTL (29.3.1): USER_TRIM and the read-back reserved fields */
+#define IRCOSC_RW_MASK      0x011F1F00
+#define IRCOSC_USER_TRIM    0x001F0000
+
+static uint64_t ircosc_read(void *opaque, hwaddr addr, unsigned size)
+{
+    MPC5744PCGMState *s = opaque;
+    uint64_t val = 0;
+
+    if (addr < 4) {
+        val = extract32(s->ircosc_ctl, (4 - size - addr) * 8, size * 8);
+    }
+    trace_mpc5744p_cgm_read(MPC5744P_IRCOSC_OFFSET + addr, val, size);
+    return val;
+}
+
+static void ircosc_write(void *opaque, hwaddr addr, uint64_t data,
+                         unsigned size)
+{
+    MPC5744PCGMState *s = opaque;
+    uint32_t val, mask, old = s->ircosc_ctl;
+
+    trace_mpc5744p_cgm_write(MPC5744P_IRCOSC_OFFSET + addr, data, size);
+    if (addr >= 4) {
+        qemu_log_mask(LOG_GUEST_ERROR, "mpc5744p-cgm: IRCOSC offset 0x%02"
+                      HWADDR_PRIx " is reserved\n", addr);
+        return;
+    }
+    mask = cgm_merge(0, addr, size, ~0ULL) & IRCOSC_RW_MASK;
+    val = cgm_merge(0, addr, size, data);
+    s->ircosc_ctl = (s->ircosc_ctl & ~mask) | (val & mask);
+    if ((old ^ s->ircosc_ctl) & IRCOSC_USER_TRIM) {
+        qemu_log_mask(LOG_UNIMP, "mpc5744p-cgm: IRCOSC_CTL[USER_TRIM] "
+                      "does not change the modelled 16 MHz\n");
+    }
+}
+
+static const MemoryRegionOps ircosc_ops = {
+    .read = ircosc_read,
+    .write = ircosc_write,
+    .endianness = DEVICE_BIG_ENDIAN,
+    .valid = {
+        .min_access_size = 1,
+        .max_access_size = 4,
+    },
+    .impl = {
+        .min_access_size = 1,
+        .max_access_size = 4,
+    },
+};
+
 static uint64_t xosc_read(void *opaque, hwaddr addr, unsigned size)
 {
     MPC5744PCGMState *s = opaque;
@@ -618,6 +675,7 @@ static void cgm_reset_hold(Object *obj, ResetType type)
     s->regs[REG(A_SC_DC0)] = SC_DC0_RESET;
     s->regs[REG(A_AC4_SC)] = AC4_SC_RESET;
     s->xosc_ctl = XOSC_CTL_RESET;
+    s->ircosc_ctl = 0;
     s->cur = (MPC5744PClockConfig) { .sysclk = MPC5744P_SYSCLK_IRCOSC };
     s->pll0_phi_hz = s->pll0_phi1_hz = s->pll1_phi_hz = 0;
     cgm_set_sc_ss(s, MPC5744P_SYSCLK_IRCOSC,
@@ -640,6 +698,9 @@ static void cgm_init(Object *obj)
     memory_region_init_io(&s->plldig_mmio, obj, &plldig_ops, s,
                           TYPE_MPC5744P_CGM ".plldig", MPC5744P_CGM_SUB_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->plldig_mmio);
+    memory_region_init_io(&s->ircosc_mmio, obj, &ircosc_ops, s,
+                          TYPE_MPC5744P_CGM ".ircosc", MPC5744P_CGM_SUB_SIZE);
+    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->ircosc_mmio);
     qdev_init_gpio_out_named(dev, &s->xosc_irq, "xosc-irq", 1);
 
     s->ircosc = qdev_init_clock_in(dev, "ircosc", cgm_clock_update, s,
@@ -677,13 +738,14 @@ static const VMStateDescription vmstate_clock_config = {
 
 static const VMStateDescription vmstate_cgm = {
     .name = TYPE_MPC5744P_CGM,
-    .version_id = 2,
-    .minimum_version_id = 2,
+    .version_id = 3,
+    .minimum_version_id = 3,
     .post_load = cgm_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, MPC5744PCGMState,
                              MPC5744P_CGM_MMIO_SIZE / 4),
         VMSTATE_UINT32(xosc_ctl, MPC5744PCGMState),
+        VMSTATE_UINT32(ircosc_ctl, MPC5744PCGMState),
         VMSTATE_UINT32_ARRAY(pll, MPC5744PCGMState,
                              MPC5744P_CGM_SUB_SIZE / 4),
         VMSTATE_STRUCT(cur, MPC5744PCGMState, 1, vmstate_clock_config,
