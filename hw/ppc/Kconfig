@@ -164,6 +164,7 @@ config MPC5744P_SOC
     select MPC5744P_PIT
     select MPC5744P_FLEXCAN
     select MPC5744P_ADC
+    select MPC5744P_EDMA
     select MPC5744P_FLEXPWM
     select MPC5744P_CGM
     select MPC57XX_SIUL2
