@@ -76,6 +76,7 @@
 #include "chardev/char-serial.h"
 #include "hw/char/mpc5744p_linflexd.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
 #include "migration/vmstate.h"
@@ -314,14 +315,24 @@ static bool linflexd_tx_readback(MPC5744PLinFlexDState *s)
            (s->echo && s->tx_routed && s->rx_routed);
 }
 
+/*
+ * The baud clock: the "clk" input where the SoC connects one (HALFSYS_CLK,
+ * Figure 13-3), otherwise the "clock-frequency" property
+ */
+static uint64_t linflexd_clock_hz(MPC5744PLinFlexDState *s)
+{
+    return clock_has_source(s->clk) ? clock_get_hz(s->clk) : s->clock_hz;
+}
+
 /* One bit time; the baud rate is the clock over 16 * IBR + FBR (52.3.5) */
 static int64_t linflexd_bit_ns(MPC5744PLinFlexDState *s)
 {
-    if (!s->linibrr || !s->clock_hz) {
+    uint64_t hz = linflexd_clock_hz(s);
+
+    if (!s->linibrr || !hz) {
         return 0;
     }
-    return muldiv64(s->linibrr * 16 + s->linfbrr, NANOSECONDS_PER_SECOND,
-                    s->clock_hz);
+    return muldiv64(s->linibrr * 16 + s->linfbrr, NANOSECONDS_PER_SECOND, hz);
 }
 
 /* Bytes per UART buffer-mode frame, from TDFL or RDFL (x00 = 1 .. x11 = 4) */
@@ -1419,7 +1430,7 @@ static const MemoryRegionOps linflexd_ops = {
 
 static const Property linflexd_properties[] = {
     DEFINE_PROP_CHR("chardev", MPC5744PLinFlexDState, chr),
-    /* LIN_CLK; the examples for the board run it at 80 MHz */
+    /* The baud clock when "clk" is not connected */
     DEFINE_PROP_UINT32("clock-frequency", MPC5744PLinFlexDState, clock_hz,
                        80000000),
     /* A LIN transceiver on the pins: what TXD sends comes back on RXD */
@@ -1492,6 +1503,7 @@ static void linflexd_init(Object *obj)
     MPC5744PLinFlexDState *s = MPC5744P_LINFLEXD(obj);
     int i;
 
+    s->clk = qdev_init_clock_in(DEVICE(obj), "clk", NULL, NULL, 0);
     /* Routed until a SIUL2 says otherwise */
     s->tx_routed = true;
     s->rx_routed = true;
