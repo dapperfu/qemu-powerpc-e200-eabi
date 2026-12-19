@@ -31,6 +31,11 @@
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/imx_fec.h"
 #include "hw/net/mpc5744p_flexray.h"
+#include "hw/misc/mpc5744p_cmu.h"
+#include "hw/misc/mpc5744p_mc_me.h"
+#include "hw/misc/mpc5744p_pcu.h"
+#include "hw/misc/mpc5744p_rgm.h"
+#include "hw/misc/mpc5744p_wkpu.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/net/mpc5744p_lfast.h"
 #include "hw/net/mpc5744p_sipi.h"
@@ -94,7 +99,14 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_SGEN0_BASE         0xFBC40000
 #define MPC5744P_PIT0_BASE          0xFFF84000
 #define MPC5744P_STM0_BASE          0xFC068000
+#define MPC5744P_WKPU_BASE          0xFFF98000
+#define MPC5744P_PCU_BASE           0xFFFA0000
+#define MPC5744P_CMU0_BASE          0xFBFB0200
+#define MPC5744P_CMU_STRIDE         0x40
+#define MPC5744P_NUM_CMU            5
+#define MPC5744P_RGM_BASE           0xFFFA8000
 #define MPC5744P_CGM_BASE           0xFFFB0000
+#define MPC5744P_MC_ME_BASE         0xFFFB8000
 #define MPC5744P_SIUL2_BASE         0xFFFC0000
 #define MPC5744P_FCCU_BASE          0xFBF58000
 #define MPC5744P_SMPU0_BASE         0xFC010000
@@ -118,6 +130,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_TESTDEV_BASE       0xFFF70000
 
 #define MPC5744P_IRCOSC_HZ          16000000
+/* The DEVKIT-MPC5744P crystal (plan D7) */
+#define MPC5744P_XOSC_HZ            40000000
 
 #define MPC5744P_NUM_LINFLEXD       2
 #define MPC5744P_NUM_FLEXCAN        3
@@ -139,6 +153,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_FLEXRAY0       453     /* 10 vectors, Table 7-28 */
 #define MPC5744P_FLEXRAY0_BASE      0xFFE50000
 #define MPC5744P_IRQ_PIT0_CH0       226
+#define MPC5744P_IRQ_XOSC           242
+#define MPC5744P_IRQ_MC_ME_SAFE     251     /* to 254 */
+#define MPC5744P_IRQ_MC_RGM         255
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
 #define MPC5744P_IRQ_DSPI_STRIDE    9
@@ -186,6 +203,7 @@ struct MPC5744PSoCState {
 
     PowerPCCPU *cpu;
     Clock *ircosc;
+    Clock *xosc;
 
     MemoryRegion utest;
     MemoryRegion dflash;
@@ -209,6 +227,11 @@ struct MPC5744PSoCState {
     MPC5744PCTUState ctu[MPC5744P_NUM_CTU];
     MPC5744PSGENState sgen;
     MPC5744PCGMState cgm;
+    MPC5744PMCMEState mc_me;
+    MPC5744PRGMState rgm;
+    MPC5744PPCUState pcu;
+    MPC5744PWKPUState wkpu;
+    MPC5744PCMUState cmu[MPC5744P_NUM_CMU];
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
     MPC5744PFlexRayState flexray;

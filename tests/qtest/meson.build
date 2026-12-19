@@ -203,6 +203,10 @@ qtests_e200 = \
      'mpc5744p-etimer-test', 'mpc5744p-ctu-test',                                             \
      'mpc5744p-enet-test', 'mpc5744p-srx-test', 'mpc5744p-zipwire-test',                      \
      'mpc5744p-flexray-test'] : []) +                                                         \
+  (config_all_devices.has_key('CONFIG_DEVKIT_MPC5744P') ?                                          \
+    ['mpc5744p-cgm-test', 'mpc5744p-mc-me-test',
+     'mpc5744p-rgm-test', 'mpc5744p-pcu-test',
+     'mpc5744p-cmu-test', 'mpc5744p-wkpu-test'] : []) +                                         \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
     ['devkit-mpc5748g-test'] : [])
 

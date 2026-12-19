@@ -1056,7 +1056,26 @@ boot status), PFLASH (R), PRAMC (R), PCM (R), PBRIDGE_0/1 (R; access control
 later if needed), XBAR (R), XBIC_0/1 (R), SMPU_0 (R first, F if an example
 depends on a violation), CMU_0-4 (R).
 
-- [ ] Modules above.
+- [x] MC_CGM with XOSC and PLLDIG (S, Clock outputs): PLL0/PLL1 output
+      frequencies of 25.7.2, XOSC and PLL start-up times, system clock and
+      PBRIDGEx_CLK; `sys-clk-hz` QOM property. Frequency modulation and
+      loss of lock are LOG_UNIMP.
+- [x] MC_ME (S): key sequence, invalid-request checks, mode configuration
+      protection, transitions that take their sources' start-up time,
+      `GS.S_MTRANS`, peripheral status. HALT0/STOP0 are not built (Open
+      items).
+- [x] MC_RGM (F): reset causes, write-once disables, alternate SAFE and
+      interrupt events, functional escalation. The SWT cause is an Open
+      item.
+- [x] MC_PCU/PMC (R).
+- [x] CMU_0-4 (R plus the CMU_0 frequency meter and the FHH/FLL/OLR
+      flags).
+- [ ] SSCM (R plus boot status).
+- [ ] PFLASH, PRAMC, PCM, PBRIDGE_0/1, XBAR, XBIC_0/1 (R).
+- [ ] SMPU_0 (R).
+- [ ] IRCOSC registers (0xFFFB0000).
+- [ ] Peripherals run from PBRIDGEx_CLK/the system clock of MC_CGM instead
+      of a fixed 16 MHz (PIT, STM, DSPI, LINFlexD).
 
 Exit: `Hello_World` and `Hello_World_PLL` reach their main loop with the
 red LED on, and after `system160mhz()` the modelled system clock is
@@ -1076,7 +1095,10 @@ red LED on, and after `system160mhz()` the modelled system clock is
       the glitch filters and the DMA requests; see "Board parts as built".
 - [ ] REG_PROT (F, ch. 71) for SIUL2: soft and hard locks, protected writes
       become transfer errors.
-- [ ] WKPU (F, ch. 72): wakeup and NMI to the core.
+- [ ] WKPU (F, ch. 72): wakeup and NMI to the core. Built: NSR/NCR,
+      edges, overrun, lock, critical and machine check requests to the
+      core; the NMI destination and the wakeup from STOP0 wait for the
+      Open items below.
 
 Exit: `Hello_World_PLL_Interrupt`, `LP_STOP_MPC5744P` and
 `SIUL_RegisterProtection_MPC5744P` behave as their descriptions say.
@@ -1640,6 +1662,23 @@ Still different from the board:
   yet; EDR attributes from MEMTXATTRS_UNSPECIFIED. XBIC_0/1 NCF numbers
   (38, 59) are a reading of Addendum Table 2-22, not stated there.
 
+- **SWT reset cause.** An SWT reset request is FCCU fault NCF[14]
+  (MPC5744PRM 7.9.2), and the FCCU reaction to it, which resets to "no
+  reset reaction" (2.4.13, FCCU_NCFS_CFG0 = 0), decides whether MC_RGM
+  reports a short (F_FCCU_SOFT) or long (F_FCCU_HARD) functional reset.
+  Until the FCCU is modelled the SWT still resets through `-action
+  watchdog`, MC_RGM sets no flag for it and logs LOG_UNIMP. The FCCU model
+  should take the SWT's `reset-request` line and drive the RGM's
+  `event` inputs MPC5744P_RGM_EV_FCCU_SOFT/HARD by NCFS_CFG. The board would also show
+  whether startup code configures NCF[14] at all.
+- **HALT0 and STOP0.** MC_ME logs them as LOG_UNIMP and stays in its mode.
+  Building them needs the core halted until an interrupt (HALT0) or a WKPU
+  or interrupt wakeup (STOP0), the abort rules of 59.4.2.6-59.4.2.7, and
+  the NMI masking of the FCCU NMI/WKPU interface (Addendum 3.7.5).
+- **WKPU NMI destination.** NCR[NDSS0] = 00 asks for a non-maskable
+  interrupt, but the e200 core model has no NMI input
+  (`PPCE500_INPUT_*`). Which core exception the e200z4251n3 takes for it
+  is to be read from the e200z4 manual before the input is added.
 - **IDs.** PVR, SVR and PIR reset values of the e200z4251n3 are not in
   MPC5744PRM; Table 7-2 gives only the SPR numbers. SIUL2_MIDR1/MIDR2 are in
   Table 7-3 (7.4.1.2): MIDR1 = 0x5744_3413 (mask 1N15P) or 0x5744_3412

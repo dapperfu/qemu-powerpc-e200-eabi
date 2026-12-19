@@ -26,6 +26,8 @@ struct MPC5744PSWTState {
 
     MemoryRegion mmio;
     qemu_irq irq;
+    /* GPIO out "reset-request": pulsed on each reset request */
+    qemu_irq reset_request;
     Clock *clk;
     ptimer_state *timer;
     const char *name;

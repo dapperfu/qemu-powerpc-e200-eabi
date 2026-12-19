@@ -122,6 +122,8 @@ static void swt_update_irq(MPC5744PSWTState *s)
 static void swt_reset_request(MPC5744PSWTState *s, const char *why)
 {
     trace_mpc5744p_swt_reset_request(s->name, why);
+    /* Tell the reset logic first; the -action watchdog policy decides */
+    qemu_irq_pulse(s->reset_request);
     watchdog_perform_action();
 }
 
@@ -389,6 +391,8 @@ static void swt_init(Object *obj)
     MPC5744PSWTState *s = MPC5744P_SWT(obj);
 
     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->reset_request,
+                             "reset-request", 1);
     memory_region_init_io(&s->mmio, obj, &swt_ops, s, TYPE_MPC5744P_SWT,
                           MPC5744P_SWT_MMIO_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);

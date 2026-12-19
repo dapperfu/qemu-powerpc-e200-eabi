@@ -338,6 +338,21 @@ config MPC5744P_CTU
 config MPC5744P_SGEN
     bool
 
+config MPC5744P_MC_ME
+    bool
+
+config MPC5744P_RGM
+    bool
+
+config MPC5744P_PCU
+    bool
+
+config MPC5744P_CMU
+    bool
+
+config MPC5744P_WKPU
+    bool
+
 config E200_TESTDEV
     bool
 
