@@ -41,6 +41,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PCGMState, MPC5744P_CGM)
  *   "adc-clk"     (out) ADC_CLK, divider 2
  *   "sys-clk"     (out) the system clock that MC_ME selects
  *   "pbridge-clk" (out) system clock divider 0 (PBRIDGEx_CLK)
+ *   "halfsys-clk" (out) HALFSYS_CLK, the system clock / 2 (Table 13-1)
  *   "xosc-clk"    (out) XOSC while MC_ME keeps it running, for CMU_0
  * GPIO out "xosc-irq": XOSC_CTL[I_OSC] & [M_OSC] (Table 7-16 vector 242).
  */
@@ -73,6 +74,7 @@ struct MPC5744PCGMState {
     Clock *ac0[MPC5744P_CGM_AC0_NUM_DIV];
     Clock *sys_clk;
     Clock *pbridge_clk;
+    Clock *halfsys_clk;
     Clock *xosc_clk;
     qemu_irq xosc_irq;
 

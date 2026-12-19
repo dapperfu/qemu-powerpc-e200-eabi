@@ -40,7 +40,8 @@
  *   - The system clock follows MC_ME_<mode>_MC[SYSCLK]; SC_SS reports it
  *     with SWTRG 001 after a switch by MC_ME, 100 after SAFE or a reset
  *     and 000 after power-on (27.3.11). System clock divider 0 gives
- *     PBRIDGEx_CLK; it resets to divide by 2 (13.4, 27.3.12).
+ *     PBRIDGEx_CLK; it resets to divide by 2 (13.4, 27.3.12). HALFSYS_CLK
+ *     is the system clock divided by 2 (Table 13-1).
  *   - IRCOSC_CTL (29.3.1) keeps USER_TRIM and the reserved fields that
  *     "return the previously written value" (bits 7 and 19-23); bit 26
  *     is write-1-to-clear and reads 0 here. The step of a trim, dfTRIM,
@@ -263,6 +264,7 @@ static void cgm_update(MPC5744PCGMState *s)
         clock_update_hz(s->ac0[i], (dc & DC_DE) ? src / div : 0);
     }
     clock_update_hz(s->sys_clk, sys);
+    clock_update_hz(s->halfsys_clk, sys / 2);
     clock_update_hz(s->xosc_clk, cgm_xosc_hz(s));
     clock_update_hz(s->pbridge_clk,
                     (dc0 & DC_DE) ? sys / (extract32(dc0, 16, 6) + 1) : 0);
@@ -712,6 +714,7 @@ static void cgm_init(Object *obj)
     s->ac0[2] = qdev_init_clock_out(dev, "adc-clk");
     s->sys_clk = qdev_init_clock_out(dev, "sys-clk");
     s->pbridge_clk = qdev_init_clock_out(dev, "pbridge-clk");
+    s->halfsys_clk = qdev_init_clock_out(dev, "halfsys-clk");
     s->xosc_clk = qdev_init_clock_out(dev, "xosc-clk");
     object_property_add(obj, "sys-clk-hz", "uint64", NULL,
                         cgm_get_sys_clk_hz, NULL, NULL, NULL);
