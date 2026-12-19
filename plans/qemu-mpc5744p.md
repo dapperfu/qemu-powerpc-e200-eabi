@@ -1087,8 +1087,10 @@ Exit: `Hello_World_PLL_Interrupt`, `LP_STOP_MPC5744P` and
       interrupts, the BDRL/BDRM access rules of Tables 52-3/52-4; LIN master
       and slave with a LIN-frame chardev protocol so two QEMU instances (or
       a test script) form a LIN bus.
-- [ ] eDMA DMA_0 (F, ch. 22): 32 channels, TCDs, minor/major loops,
+- [x] eDMA DMA_0 (F, ch. 22): 32 channels, TCDs, minor/major loops,
       linking, scatter-gather, interrupts; DMAMUX_0/1 (F, ch. 23).
+      DSPI_0-3 requests wired; LINFlexD and ADC requests and the PIT
+      triggers wait on those models (Open items).
 - [ ] DSPI_0-3 (F, ch. 49): master/slave, PUSHR/POPR FIFOs, DMA, SSI bus;
       DSPI_1 wired to DSPI_2 like the example's jumpers (`spi-jumpers=on`);
       `spi-chardev` and the slave-mode chardev input for a host SPI peer
@@ -1418,7 +1420,7 @@ own base.
 | Q5 EFPU2 and SPE 1.1 engine | not started |
 | Q6 Clocks, modes, platform | not started |
 | Q7 Interrupts, timers, GPIO | in progress (2026-12-04): INTC_0 in software vector mode, PIT_0 and SIUL2 (GPIO and external interrupts, with the board's LED and buttons); STM, eTimer not started |
-| Q8 Communication, DMA | in progress (2026-12-04): FlexCAN_0-2 message buffers on a `can-bus` (`-M devkit-mpc5744p,canbus0=<id>`); Rx FIFO, DSPI, DMA not started |
+| Q8 Communication, DMA | in progress (2026-12-04): FlexCAN_0-2 message buffers on a `can-bus` (`-M devkit-mpc5744p,canbus0=<id>`); Rx FIFO, DSPI not started; eDMA and DMAMUX done (2026-12-19) |
 | Q9 Analog, motor control | in progress (2026-12-04): ADC_1 with software-started conversions and settable inputs; the rest not started |
 | Q10 Safety, flash | not started |
 | Q11 SPE2, e200z760n3 | not started |
@@ -1581,6 +1583,16 @@ Still different from the board:
 
 ## Open items
 
+- **eDMA and DMAMUX gaps** (ch. 22, 23). MPC5744PRM leaves open, and
+  the model logs LOG_UNIMP for: which ES bit a reserved SSIZE/DSIZE sets
+  (22.3.19 says only "a configuration error"; the model sets VLD and
+  ERRCHN alone); whether GPE and CPE set an ERR bit or raise the error
+  interrupt (the model sets ES only, VLD included); a bus error while
+  loading a scatter/gather TCD. To settle on the board. Not wired yet:
+  the LINFlexD DMA requests (they need UART FIFO mode, not modelled; the
+  outputs exist and stay low), the ADC DMA request on this branch (the
+  ADC model here has none), and the PIT triggers of Table 7-17 (the PIT
+  has no trigger outputs).
 - **IDs.** PVR, SVR and PIR reset values of the e200z4251n3 are not in
   MPC5744PRM; Table 7-2 gives only the SPR numbers. SIUL2_MIDR1/MIDR2 are in
   Table 7-3 (7.4.1.2): MIDR1 = 0x5744_3413 (mask 1N15P) or 0x5744_3412
