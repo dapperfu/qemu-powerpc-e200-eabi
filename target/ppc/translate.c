@@ -555,10 +555,8 @@ out:
 void spr_write_clear(DisasContext *ctx, int sprn, int gprn)
 {
     TCGv t0 = tcg_temp_new();
-    TCGv t1 = tcg_temp_new();
     gen_load_spr(t0, sprn);
-    tcg_gen_neg_tl(t1, cpu_gpr[gprn]);
-    tcg_gen_and_tl(t0, t0, t1);
+    tcg_gen_andc_tl(t0, t0, cpu_gpr[gprn]);
     gen_store_spr(sprn, t0);
 }
 
