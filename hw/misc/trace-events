@@ -502,6 +502,10 @@ mpc5744p_rgm_event(int source) "reset source %d"
 mpc5744p_pcu_read(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " -> 0x%" PRIx64 " size %u"
 mpc5744p_pcu_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " <- 0x%" PRIx64 " size %u"
 
+# mpc5744p_platform.c (e200 fork)
+mpc5744p_platform_read(const char *name, uint64_t addr, uint64_t val, unsigned size) "%s addr 0x%03" PRIx64 " -> 0x%" PRIx64 " size %u"
+mpc5744p_platform_write(const char *name, uint64_t addr, uint64_t val, unsigned size) "%s addr 0x%03" PRIx64 " <- 0x%" PRIx64 " size %u"
+
 # mpc5744p_cmu.c (e200 fork)
 mpc5744p_cmu_read(uint32_t n, uint64_t addr, uint64_t val) "CMU_%u addr 0x%02" PRIx64 " -> 0x%08" PRIx64
 mpc5744p_cmu_write(uint32_t n, uint64_t addr, uint64_t val) "CMU_%u addr 0x%02" PRIx64 " <- 0x%08" PRIx64

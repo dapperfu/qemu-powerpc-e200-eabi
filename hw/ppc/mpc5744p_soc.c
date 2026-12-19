@@ -88,13 +88,21 @@ typedef struct {
  * Every Table 5-1 slot without a model yet. Bridges and modules run
  * from the plan's Q6-Q10; a slot moves to a real device when one exists.
  */
+/* The platform configuration registers (Table 5-1), as register files */
+static const struct {
+    const char *name;
+    const char *type;
+    hwaddr base;
+} mpc5744p_platform[MPC5744P_NUM_PLATFORM] = {
+    { "pbridge_1",  TYPE_MPC5744P_PBRIDGE_B,    0xF8000000 },
+    { "pbridge_0",  TYPE_MPC5744P_PBRIDGE_A,    0xFC000000 },
+    { "xbar_0",     TYPE_MPC5744P_XBAR,         0xFC004000 },
+    { "pram",       TYPE_MPC5744P_PRAMC,        0xFC020000 },
+    { "pcm",        TYPE_MPC5744P_PCM,          0xFC028000 },
+    { "pflash",     TYPE_MPC5744P_PFLASH_REGS,  0xFC030000 },
+};
+
 static const MPC5744PSlot mpc5744p_unimplemented[] = {
-    { "pbridge_1",  0xF8000000, 16 * KiB },
-    { "pbridge_0",  0xFC000000, 16 * KiB },
-    { "xbar_0",     0xFC004000, 16 * KiB },
-    { "pram",       0xFC020000, 16 * KiB },
-    { "pcm",        0xFC028000, 16 * KiB },
-    { "pflash",     0xFC030000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
     /* IRCOSC, XOSC, PLLDIG and MC_CGM are modelled over it */
@@ -457,6 +465,10 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
     object_initialize_child(obj, "mc_pcu", &s->pcu, TYPE_MPC5744P_PCU);
+    for (i = 0; i < MPC5744P_NUM_PLATFORM; i++) {
+        object_initialize_child(obj, mpc5744p_platform[i].name,
+                                &s->platform[i], mpc5744p_platform[i].type);
+    }
     object_initialize_child(obj, "wkpu", &s->wkpu, TYPE_MPC5744P_WKPU);
     for (i = 0; i < MPC5744P_NUM_CMU; i++) {
         g_autofree char *name = g_strdup_printf("cmu_%d", i);
@@ -969,6 +981,14 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcu), 0, MPC5744P_PCU_BASE);
+
+    for (i = 0; i < MPC5744P_NUM_PLATFORM; i++) {
+        if (!sysbus_realize(SYS_BUS_DEVICE(&s->platform[i]), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(&s->platform[i]), 0,
+                        mpc5744p_platform[i].base);
+    }
 
     /*
      * WKPU: on the chip its NMI goes through the FCCU to the core (7.14);
