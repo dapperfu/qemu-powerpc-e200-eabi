@@ -74,7 +74,8 @@ The MPC5744P modules that the machine models, with the QOM paths under
 unimplemented-device slots: their accesses are logged with
 ``-d unimp`` and read 0. Module clocks are fixed until MC_CGM is
 modelled: 40 MHz for PIT_0 and STM_0 (``clock-frequency``), 80 MHz for
-the ADCs, 16 MHz (IRCOSC) for SWT_0.
+the ADCs, 16 MHz (IRCOSC) for SWT_0. eTimer, CTU and FlexPWM run on
+MOTC_CLK and SGEN on SGEN_CLK, both from MC_CGM.
 
 INTC_0 (``intc_0``)
   Software vector mode: the handler reads ``INTC_IACKR0``, which
@@ -105,16 +106,42 @@ ADC_0 to ADC_3 (``adc_0`` ... ``adc_3``)
   and CTU triggers, ``CDR`` with ``VALID`` and ``OVERW``, presampling,
   the 16 analog watchdogs, the DMA request, and the EOC, ER and WD
   interrupts at vectors ``496 + 4n``, ``+ 1``, ``+ 2``. The analog inputs
-  are QOM properties ``input[0]`` to ``input[15]``, 12-bit codes; on the
-  board RV1 drives ``adc_1`` ``input[6]``. GPIO inputs ``trigger``,
-  ``jtrigger``, ``ctu-trigger[0-15]`` and ``dma-ack`` and the GPIO output
-  ``dma-req`` stand for the CTU and eDMA, which are not modelled.
+  are QOM properties ``input[0]`` to ``input[15]``, 12-bit codes, and
+  each analog pad is also ``ain-PXn`` on ``/machine/soc`` (Table 35-1;
+  a pad shared by two ADCs sets both); on the board RV1 drives
+  ``adc_1`` ``input[6]``. CTU_0 drives ADC_0 and ADC_1, CTU_1 ADC_2 and
+  ADC_3. The ``dma-ack`` input and ``dma-req`` output stand for eDMA,
+  which is not modelled.
   Calibration and the self test end at once and pass; ``ADC_ER`` is never
   raised.
 
+eTimer_0 to eTimer_2 (``etimer_0`` ... ``etimer_2``)
+  Six channels each: the counting modes, compare with the ``CMPLDn``
+  preloads, the output modes onto the ETC pads through SIUL2 (``OEN``
+  0 leaves the pad to the pull), capture with the two FIFOs, cascading,
+  ``MSTR``/``COFRC``/``COINIT``, and the channel interrupts at 611-616,
+  622-627 and 633-638 (eTimer_0's watchdog vector 619 is wired but the
+  watchdog is not modelled). Channel 2 of eTimer_0 and eTimer_1 triggers
+  CTU_0, channels 2 and 5 of eTimer_2 trigger CTU_1. Not modelled: the
+  watchdog, redundant channel checks, ``OUTMODE`` 15 and DMA.
+
+CTU_0 and CTU_1 (``ctu_0``, ``ctu_1``)
+  The trigger generator in triggered and sequential mode from the
+  FlexPWM reload and ``OUT_TRIG0/1``, the eTimer channels above and the
+  EXT_IN pad, the eight triggers, the command lists in single and dual
+  conversion, the four result FIFOs with thresholds, and the
+  double-buffered registers. Interrupts at 700-714 and 716-730. The
+  ETIMERx_TRG outputs go nowhere. Not modelled: the self test, the
+  reload DMA and the safety counters.
+
+SGEN_0 (``sgen_0``)
+  The registers, ``LDOS``, the error flags and vector 732. There is no
+  waveform: the I/O frequency and amplitude are read-only QOM properties
+  ``iofreq`` and ``amplitude-mv``.
+
 Also modelled: SIUL2 (GPIO, pad muxing, external interrupts), LINFlexD_0
 and LINFlexD_1, FlexCAN_0 to FlexCAN_2, DSPI_0 to DSPI_3, FlexPWM_0 and
-FlexPWM_1, and SSCM's boot search.
+FlexPWM_1 (with ``OUT_TRIG0/1`` to the CTUs), and SSCM's boot search.
 
 Supplies and jumpers
 --------------------
