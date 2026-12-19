@@ -20,6 +20,7 @@
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
 #include "hw/misc/mpc5744p_mc_me.h"
+#include "hw/misc/mpc5744p_pcu.h"
 #include "hw/misc/mpc5744p_rgm.h"
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/mpc5744p_flexcan.h"
@@ -66,6 +67,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_CAN_STRIDE         0x4000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_PIT0_BASE          0xFFF84000
+#define MPC5744P_PCU_BASE           0xFFFA0000
 #define MPC5744P_RGM_BASE           0xFFFA8000
 #define MPC5744P_CGM_BASE           0xFFFB0000
 #define MPC5744P_MC_ME_BASE         0xFFFB8000
@@ -137,6 +139,7 @@ struct MPC5744PSoCState {
     MPC5744PCGMState cgm;
     MPC5744PMCMEState mc_me;
     MPC5744PRGMState rgm;
+    MPC5744PPCUState pcu;
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
     E200TestDevState testdev;

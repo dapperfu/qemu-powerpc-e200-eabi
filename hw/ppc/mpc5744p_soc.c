@@ -118,7 +118,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "crc_0",      0xFFF64000, 16 * KiB },
     { "dmamux_0",   0xFFF6C000, 16 * KiB },
     { "wkpu",       0xFFF98000, 16 * KiB },
-    { "mc_pcu",     0xFFFA0000, 16 * KiB },     /* with PMC at +0x400 */
     /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "sipi_0",     0xFFFD0000, 16 * KiB },
@@ -294,6 +293,7 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "mc_cgm", &s->cgm, TYPE_MPC5744P_CGM);
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
+    object_initialize_child(obj, "mc_pcu", &s->pcu, TYPE_MPC5744P_PCU);
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         g_autofree char *name = g_strdup_printf("dspi_%d", i);
@@ -561,6 +561,12 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     qdev_connect_gpio_out_named(DEVICE(&s->swt), "reset-request", 0,
         qdev_get_gpio_in_named(DEVICE(&s->rgm), "event",
                                MPC5744P_RGM_EV_SWT));
+
+    /* MC_PCU with the PMC at +0x400 */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->pcu), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcu), 0, MPC5744P_PCU_BASE);
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
