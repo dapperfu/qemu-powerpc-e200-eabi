@@ -1158,7 +1158,7 @@ and passes T9; the LLVM fork's SPE2 intrinsic tests, compiled and run on
 None of the 20 examples uses these modules. They are here so every bus of
 the chip reaches the host (D14).
 
-- [ ] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
+- [x] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
       buffer descriptors (53.4.5, 53.5.13), the MPC5744P interrupt lines, an
       MII PHY, the IEEE 1588 timer in virtual time; `-nic`/`-netdev` on the
       board.
