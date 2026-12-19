@@ -257,6 +257,7 @@ static void cgm_update(MPC5744PCGMState *s)
         clock_update_hz(s->ac0[i], (dc & DC_DE) ? src / div : 0);
     }
     clock_update_hz(s->sys_clk, sys);
+    clock_update_hz(s->xosc_clk, cgm_xosc_hz(s));
     clock_update_hz(s->pbridge_clk,
                     (dc0 & DC_DE) ? sys / (extract32(dc0, 16, 6) + 1) : 0);
     qemu_set_irq(s->xosc_irq, (s->xosc_ctl & XOSC_I_OSC) &&
@@ -650,6 +651,7 @@ static void cgm_init(Object *obj)
     s->ac0[2] = qdev_init_clock_out(dev, "adc-clk");
     s->sys_clk = qdev_init_clock_out(dev, "sys-clk");
     s->pbridge_clk = qdev_init_clock_out(dev, "pbridge-clk");
+    s->xosc_clk = qdev_init_clock_out(dev, "xosc-clk");
     object_property_add(obj, "sys-clk-hz", "uint64", NULL,
                         cgm_get_sys_clk_hz, NULL, NULL, NULL);
 }

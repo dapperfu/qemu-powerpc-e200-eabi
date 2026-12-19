@@ -198,7 +198,8 @@ qtests_ppc = \
      'mpc5744p-dspi-test', 'devkit-mpc5744p-bus-test'] : []) +                                    \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5744P') ?                                          \
     ['mpc5744p-cgm-test', 'mpc5744p-mc-me-test',
-     'mpc5744p-rgm-test', 'mpc5744p-pcu-test'] : []) +                                                               \
+     'mpc5744p-rgm-test', 'mpc5744p-pcu-test',
+     'mpc5744p-cmu-test'] : []) +                                                               \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
     ['devkit-mpc5748g-test'] : []) +                                                               \
   ['boot-order-test']

@@ -319,6 +319,9 @@ config MPC5744P_RGM
 config MPC5744P_PCU
     bool
 
+config MPC5744P_CMU
+    bool
+
 config E200_TESTDEV
     bool
 

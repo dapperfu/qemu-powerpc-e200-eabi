@@ -93,7 +93,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "srx_1",      0xFBE5C000, 16 * KiB },
     { "fccu",       0xFBF58000, 16 * KiB },
     { "dmamux_1",   0xFBF6C000, 16 * KiB },
-    { "cmu",        0xFBFB0200, 0x140 },        /* CMU_0-4 */
     { "pbridge_0",  0xFC000000, 16 * KiB },
     { "xbar_0",     0xFC004000, 16 * KiB },
     { "smpu_0",     0xFC010000, 16 * KiB },
@@ -294,6 +293,11 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
     object_initialize_child(obj, "mc_pcu", &s->pcu, TYPE_MPC5744P_PCU);
+    for (i = 0; i < MPC5744P_NUM_CMU; i++) {
+        g_autofree char *name = g_strdup_printf("cmu_%d", i);
+
+        object_initialize_child(obj, name, &s->cmu[i], TYPE_MPC5744P_CMU);
+    }
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         g_autofree char *name = g_strdup_printf("dspi_%d", i);
@@ -567,6 +571,35 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcu), 0, MPC5744P_PCU_BASE);
+
+    /*
+     * CMU_0-4 against IRCOSC, monitoring the clocks of Table 13-6:
+     * MOTC_CLK (and XOSC), CHKR_CLK (the core's, the system clock),
+     * PBRIDGEx_CLK, ADC_CLK and SENT_CLK, which is not modelled. Their
+     * FHH/FLL/OLR events go to the FCCU, not modelled either.
+     */
+    for (i = 0; i < MPC5744P_NUM_CMU; i++) {
+        static const char *const mon[MPC5744P_NUM_CMU] = {
+            "motc-clk", "sys-clk", "pbridge-clk", "adc-clk", NULL,
+        };
+        DeviceState *cmu = DEVICE(&s->cmu[i]);
+
+        qdev_prop_set_uint32(cmu, "index", i);
+        qdev_connect_clock_in(cmu, "ircosc", s->ircosc);
+        if (i == 0) {
+            qdev_connect_clock_in(cmu, "xosc",
+                qdev_get_clock_out(DEVICE(&s->cgm), "xosc-clk"));
+        }
+        if (mon[i]) {
+            qdev_connect_clock_in(cmu, "mon",
+                qdev_get_clock_out(DEVICE(&s->cgm), mon[i]));
+        }
+        if (!sysbus_realize(SYS_BUS_DEVICE(cmu), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(cmu), 0,
+                        MPC5744P_CMU0_BASE + i * MPC5744P_CMU_STRIDE);
+    }
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
