@@ -1429,6 +1429,14 @@ struct CPUArchState {
     target_ulong ivpr_mask;
     target_ulong hreset_vector;
     hwaddr mpic_iack;
+    /*
+     * e200 fork: interrupt controller hardware vectoring (MPC5744PRM
+     * 15.8.5.5). When set, called as the core takes an external input
+     * interrupt; returns the vector number the controller acknowledged,
+     * or -1 for an autovectored request (the fixed 0x40 offset).
+     */
+    int (*ext_vector_cb)(void *opaque);
+    void *ext_vector_opaque;
     bool mpic_proxy;  /* true if the external proxy facility mode is enabled */
     bool has_hv_mode; /* set when the processor has an HV mode, thus HV priv */
                       /* instructions and SPRs are diallowed if MSR:HV is 0 */

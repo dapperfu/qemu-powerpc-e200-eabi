@@ -1064,10 +1064,10 @@ red LED on, and after `system160mhz()` the modelled system clock is
 
 ### Q7: Interrupts, timers, GPIO
 
-- [ ] INTC_0 (F, ch. 21): software and hardware vector modes, priorities,
+- [x] INTC_0 (F, ch. 21): software and hardware vector modes, priorities,
       PSR, CPR, IACKR/EOIR with the priority stack, software interrupts
       (SSCIR).
-- [ ] PIT_0 (F, ch. 44), STM_0 (F, ch. 42), SWT_0 interrupt-then-reset
+- [x] PIT_0 (F, ch. 44), STM_0 (F, ch. 42), SWT_0 interrupt-then-reset
       mode.
 - [ ] SIUL2 (F, ch. 16): MSCR/IMCR muxing, GPDO/GPDI/PGPDO/PGPDI/MPGPDO,
       MIDR1/2, external interrupts (EIRQ) to INTC, GPIO lines to the board's
@@ -1449,8 +1449,23 @@ and XCP on FlexCAN_0, ADC_1 channel 6).
   qtest `mpc5744p-pit/rtos-tick` runs PIT_0 channel 0 through vector 226
   with IACKR/EOIR, a lower-priority software-interrupt yield that the tick
   preempts, 1000 periods without a lost tick, and `ldval-next-reload`
-  checks that a new LDVAL applies at the next reload. Hardware vector
-  mode, chained PIT channels, STM and SWT interrupt mode stay open.
+  checks that a new LDVAL applies at the next reload.
+- Done 2026-12-19, with the above:
+  - INTC hardware vector mode: the CPU has an `ext_vector_cb` hook
+    (`target/ppc/cpu.h`), called as the core takes the external input;
+    the INTC acknowledges there and the core branches to
+    `IVPR | vector << 2`. Tested on all three cores by `devkit_irq`
+    (an entry at `__vectors + 226 * 4`) and by the qtest
+    `mpc5744p-intc/hw-vector-iackr`. Open question: vectors 0-47 give
+    offsets that overlap the fixed exception slots 0x00-0xBF; check
+    MPC5744PRM 15.8.5.5 and 22.x for an offset that the INTC adds.
+  - PIT chained channels (TCTRL[CHN]): qtest `mpc5744p-pit/chained`.
+  - STM_0 (`hw/timer/mpc5744p_stm.c`): counter, prescaler, four compare
+    channels on INTC vectors 36-39; qtest `mpc5744p-stm-test`.
+  - SWT_0 interrupt-then-reset: already in the model; its interrupt now
+    reaches INTC vector 32 (qtest `mpc5744p-swt/interrupt-to-intc`).
+  - The SWT_0 (32) and STM_0 (36-39) vector numbers are not yet checked
+    against the RM's interrupt table: no copy of it is in this tree.
 - `hw/timer/mpc5744p_pit.c`: clocked by a fixed `clock-frequency` property
   (40 MHz) until MC_CGM exists (Q6).
 - `hw/net/can/mpc5744p_flexcan.c`: written new, because

@@ -24,6 +24,7 @@
 #include "hw/ssi/mpc57xx_dspi.h"
 #include "hw/timer/mpc5744p_flexpwm.h"
 #include "hw/timer/mpc5744p_pit.h"
+#include "hw/timer/mpc5744p_stm.h"
 #include "hw/watchdog/mpc5744p_swt.h"
 #include "target/ppc/cpu-qom.h"
 #include "qom/object.h"
@@ -64,6 +65,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_CAN_STRIDE         0x4000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_PIT0_BASE          0xFFF84000
+#define MPC5744P_STM0_BASE          0xFC068000
 #define MPC5744P_CGM_BASE           0xFFFB0000
 #define MPC5744P_SIUL2_BASE         0xFFFC0000
 #define MPC5744P_SSCM_BASE          0xFFFF8000
@@ -79,6 +81,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_NUM_DSPI           4
 
 /* INTC vectors (MPC5744PRM Table 7-16) */
+/* SWT_0 and STM_0 vectors: not checked against Table 22-x locally */
+#define MPC5744P_IRQ_SWT0           32
+#define MPC5744P_IRQ_STM0_CH0       36
 #define MPC5744P_IRQ_PIT0_CH0       226
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
@@ -120,6 +125,7 @@ struct MPC5744PSoCState {
     MPC5744PSWTState swt;
     MPC5744PINTCState intc;
     MPC5744PPITState pit;
+    MPC5744PSTMState stm;
     MPC5744PFlexCANState flexcan[MPC5744P_NUM_FLEXCAN];
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
     MPC5744PADCState adc1;

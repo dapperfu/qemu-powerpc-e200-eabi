@@ -13,8 +13,13 @@
  *     clock cycles. A new LDVAL is taken at the next reload (41.4.1.1).
  * The module clock is the "clock-frequency" property (40 MHz, what the NXP
  * examples set PBRIDGEx_CLK to) until MC_CGM is modelled (plan Q6).
- * Not modelled: chained channels (TCTRL[CHN]), the lifetime timer and the
- * RTI channel, which this chip does not have.
+ *   - chained channels (41.4.1.3): with TCTRL[CHN] set, channel n > 0
+ *     counts the expiries of channel n - 1 instead of clock cycles, from
+ *     LDVAL down to 0; the trigger that finds it at 0 sets its TIF and
+ *     reloads it, so it expires every LDVAL + 1 expiries of the channel
+ *     before it. CHN on channel 0 has no effect.
+ * Not modelled: the lifetime timer and the RTI channel, which this chip
+ * does not have.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -57,11 +62,24 @@ static bool pit_running(MPC5744PPITChannel *c)
     return !(c->pit->mcr & MCR_MDIS) && (c->tctrl & TCTRL_TEN);
 }
 
+static bool pit_chained(MPC5744PPITChannel *c)
+{
+    return c->index > 0 && (c->tctrl & TCTRL_CHN);
+}
+
 /* Call inside a ptimer transaction */
 static void pit_start_stop(MPC5744PPITChannel *c, bool was_running)
 {
     bool run = pit_running(c);
 
+    if (pit_chained(c)) {
+        /* Counts the channel before it: its own ptimer stays stopped */
+        ptimer_stop(c->timer);
+        if (run && !was_running) {
+            c->chain_cnt = c->ldval;
+        }
+        return;
+    }
     if (run && !was_running) {
         /* LDVAL + 1 cycles from the start to the first flag */
         ptimer_set_limit(c->timer, (uint64_t)c->ldval + 1, 1);
@@ -83,6 +101,21 @@ static void pit_hit(void *opaque)
      */
     c->tflg |= TFLG_TIF;
     pit_update_irq(c);
+
+    /* The expiry is a count of the next channel if that one is chained */
+    while (c->index + 1 < MPC5744P_PIT_NUM_CHANNELS) {
+        c = &c->pit->ch[c->index + 1];
+        if (!pit_chained(c) || !pit_running(c)) {
+            break;
+        }
+        if (c->chain_cnt) {
+            c->chain_cnt--;
+            break;
+        }
+        c->chain_cnt = c->ldval;
+        c->tflg |= TFLG_TIF;
+        pit_update_irq(c);
+    }
 }
 
 static uint64_t pit_read(void *opaque, hwaddr addr, unsigned size)
@@ -103,6 +136,9 @@ static uint64_t pit_read(void *opaque, hwaddr addr, unsigned size)
     case CH_CVAL:
         if (!pit_running(c)) {
             return c->ldval;
+        }
+        if (pit_chained(c)) {
+            return c->chain_cnt;
         }
         /*
          * The ptimer counts LDVAL + 1 .. 1, the PIT LDVAL .. 0. At the
@@ -147,7 +183,7 @@ static void pit_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     switch (addr & 0xf) {
     case CH_LDVAL:
         c->ldval = val;
-        if (pit_running(c)) {
+        if (pit_running(c) && !pit_chained(c)) {
             /* For the next reload: the count under way goes on */
             ptimer_transaction_begin(c->timer);
             ptimer_set_limit(c->timer, (uint64_t)c->ldval + 1, 0);
@@ -156,11 +192,14 @@ static void pit_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         break;
     case CH_TCTRL:
         was[0] = pit_running(c);
-        c->tctrl = val & (TCTRL_TEN | TCTRL_TIE | TCTRL_CHN);
-        if (val & TCTRL_CHN) {
-            qemu_log_mask(LOG_UNIMP, "mpc5744p-pit: chained channels are "
-                          "not implemented\n");
+        if ((c->tctrl ^ val) & TCTRL_CHN) {
+            /* Clocked to chained or back: the count starts again */
+            was[0] = false;
+            ptimer_transaction_begin(c->timer);
+            ptimer_stop(c->timer);
+            ptimer_transaction_commit(c->timer);
         }
+        c->tctrl = val & (TCTRL_TEN | TCTRL_TIE | TCTRL_CHN);
         ptimer_transaction_begin(c->timer);
         pit_start_stop(c, was[0]);
         ptimer_transaction_commit(c->timer);
@@ -197,6 +236,7 @@ static void pit_reset(DeviceState *dev)
         c->ldval = 0;
         c->tctrl = 0;
         c->tflg = 0;
+        c->chain_cnt = 0;
         ptimer_transaction_begin(c->timer);
         ptimer_stop(c->timer);
         ptimer_transaction_commit(c->timer);
@@ -214,6 +254,7 @@ static void pit_init(Object *obj)
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
     for (i = 0; i < MPC5744P_PIT_NUM_CHANNELS; i++) {
         s->ch[i].pit = s;
+        s->ch[i].index = i;
         sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->ch[i].irq);
     }
 }
@@ -240,10 +281,11 @@ static void pit_realize(DeviceState *dev, Error **errp)
 
 static const VMStateDescription vmstate_pit_channel = {
     .name = "mpc5744p-pit-channel",
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_PTIMER(timer, MPC5744PPITChannel),
+        VMSTATE_UINT32(chain_cnt, MPC5744PPITChannel),
         VMSTATE_UINT32(ldval, MPC5744PPITChannel),
         VMSTATE_UINT32(tctrl, MPC5744PPITChannel),
         VMSTATE_UINT32(tflg, MPC5744PPITChannel),
@@ -253,8 +295,8 @@ static const VMStateDescription vmstate_pit_channel = {
 
 static const VMStateDescription vmstate_pit = {
     .name = TYPE_MPC5744P_PIT,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(mcr, MPC5744PPITState),
         VMSTATE_STRUCT_ARRAY(ch, MPC5744PPITState, MPC5744P_PIT_NUM_CHANNELS,

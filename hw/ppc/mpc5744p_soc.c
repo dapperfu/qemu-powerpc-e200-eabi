@@ -102,7 +102,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "pcm",        0xFC028000, 16 * KiB },
     { "pflash",     0xFC030000, 16 * KiB },
     { "xbic_1",     0xFC034000, 16 * KiB },
-    { "stm_0",      0xFC068000, 16 * KiB },
     { "eim",        0xFC07C000, 16 * KiB },
     { "dma_0",      0xFC0A0000, 16 * KiB },
     { "enet_0",     0xFC0B0000, 16 * KiB },
@@ -279,6 +278,7 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "sscm", &s->sscm, TYPE_MPC5744P_SSCM);
     object_initialize_child(obj, "intc_0", &s->intc, TYPE_MPC5744P_INTC);
     object_initialize_child(obj, "pit_0", &s->pit, TYPE_MPC5744P_PIT);
+    object_initialize_child(obj, "stm_0", &s->stm, TYPE_MPC5744P_STM);
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("can_%d", i);
 
@@ -516,6 +516,9 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->intc), 0, MPC5744P_INTC_BASE);
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->intc), 0,
                        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_INT));
+    /* Hardware vector mode: the core acknowledges through the INTC */
+    s->cpu->env.ext_vector_cb = mpc5744p_intc_hw_vector;
+    s->cpu->env.ext_vector_opaque = &s->intc;
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
@@ -536,6 +539,19 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->pit), i,
                            mpc5744p_intc_in(s, MPC5744P_IRQ_PIT0_CH0 + i));
     }
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->stm), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->stm), 0, MPC5744P_STM0_BASE);
+    for (i = 0; i < MPC5744P_STM_NUM_CHANNELS; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->stm), i,
+                           mpc5744p_intc_in(s, MPC5744P_IRQ_STM0_CH0 + i));
+    }
+
+    /* SWT_0's time-out interrupt (CR[ITR] = 1), realized before the INTC */
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->swt), 0,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_SWT0));
 
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         SysBusDevice *can = SYS_BUS_DEVICE(&s->flexcan[i]);

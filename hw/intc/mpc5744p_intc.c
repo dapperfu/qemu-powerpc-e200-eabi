@@ -17,8 +17,14 @@
  *     LIFO;
  *   - software interrupts: SSCIR[SET] sets the flag, SSCIR[CLR] clears it
  *     and reads back as the flag.
- * Not modelled: hardware vector mode (BCR[HVEN0] is stored and reported as
- * unimplemented), the second processor select bits of INTC_PSR, the
+ *   - hardware vector mode (BCR[HVEN0] = 1): the core acknowledges the
+ *     request itself as it takes the external input interrupt, through
+ *     mpc5744p_intc_hw_vector(), and branches to IVPR | vector << 2
+ *     (MPC5744PRM 15.8.5.5, 7.4.6.3). The acknowledge does what an
+ *     INTC_IACKR0 read does in software vector mode; a read of
+ *     INTC_IACKR0 then only returns the vector, and the handler still
+ *     ends with a write to INTC_EOIR0.
+ * Not modelled: the second processor select bits of INTC_PSR, the
  * latency monitor and the INTC_MMRC register.
  *
  * Copyright (c) 2026 the e200 fork authors.
@@ -117,6 +123,22 @@ static void intc_eoi(MPC5744PINTCState *s)
     intc_update(s);
 }
 
+/*
+ * The core takes the external input interrupt (installed as the CPU's
+ * ext_vector_cb by the SoC). Returns the vector for the core to branch
+ * to, or -1 in software vector mode, where the core uses the fixed 0x40
+ * offset and the handler reads INTC_IACKR0.
+ */
+int mpc5744p_intc_hw_vector(void *opaque)
+{
+    MPC5744PINTCState *s = opaque;
+
+    if (!(s->bcr & BCR_HVEN0) || intc_pending(s, NULL) < 0) {
+        return -1;
+    }
+    return (intc_ack(s) & ~IACKR_VTBA_MASK) >> 2;
+}
+
 static uint8_t intc_read_byte(MPC5744PINTCState *s, hwaddr addr)
 {
     if (addr >= A_SSCIR && addr < A_SSCIR + MPC5744P_INTC_NUM_SW) {
@@ -177,7 +199,8 @@ static uint64_t intc_read(void *opaque, hwaddr addr, unsigned size)
     case A_CPR0:
         return s->cpr;
     case A_IACKR0:
-        return intc_ack(s);
+        /* In hardware vector mode the core has acknowledged already */
+        return s->bcr & BCR_HVEN0 ? s->iackr : intc_ack(s);
     default:
         return 0;
     }
@@ -202,11 +225,7 @@ static void intc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
     switch (addr) {
     case A_BCR:
-        s->bcr = val;
-        if (val & BCR_HVEN0) {
-            qemu_log_mask(LOG_UNIMP, "mpc5744p-intc: hardware vector mode "
-                          "is not implemented\n");
-        }
+        s->bcr = val & BCR_HVEN0;
         break;
     case A_CPR0:
         s->cpr = val & CPR_PRI_MASK;

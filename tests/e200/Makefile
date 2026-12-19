@@ -98,7 +98,7 @@ DEVKIT_UNSUPPORTED := \
   "eDMA: no model, dma_0 and dmamux_0/1 are unimplemented slots" \
   "SPI: no model, dspi_0-3 are unimplemented slots" \
   "PWM: no model, flexpwm_0/1 are unimplemented slots" \
-  "eTimer, CTU, STM: no model (etimer_0-2, ctu_0/1, stm_0 unimplemented)" \
+  "eTimer, CTU: no model (etimer_0-2, ctu_0/1 unimplemented; STM_0 has qtests)" \
   "ADC_0, ADC_2, ADC_3: no model, unimplemented slots (ADC_1 is tested)" \
   "I2C: the MPC5744P has none (MPC5744PRM Table 5-1)" \
   "core timers: the e200z4251n3 has none (MPC5744PRM 15.8.5)" \

@@ -28,6 +28,7 @@
 #define MCR_MDIS    2
 #define TCTRL_TEN   1
 #define TCTRL_TIE   2
+#define TCTRL_CHN   4
 
 #define INTC        0xFC040000
 #define INTC_CPR    (INTC + 0x10)
@@ -279,6 +280,44 @@ static void test_rtos_tick(void)
     qtest_quit(qts);
 }
 
+/* Channel 1 chained to channel 0 counts its expiries (41.4.1.3) */
+static void test_chained(void)
+{
+    QTestState *qts = pit_start();
+    int i;
+
+    qtest_writel(qts, MCR, 0);
+    qtest_writel(qts, LDVAL(1), 2);         /* every 3 expiries */
+    qtest_writel(qts, TCTRL(1), TCTRL_CHN | TCTRL_TIE | TCTRL_TEN);
+    qtest_writel(qts, LDVAL(0), LDVAL_1MS);
+    qtest_writel(qts, TCTRL(0), TCTRL_TEN);
+    g_assert_cmphex(qtest_readl(qts, CVAL(1)), ==, 2);
+
+    for (i = 1; i <= 9; i++) {
+        qtest_clock_step(qts, NS_PER_MS);
+        if (i % 3) {
+            g_assert_cmphex(qtest_readl(qts, TFLG(1)), ==, 0);
+            g_assert_cmphex(qtest_readl(qts, CVAL(1)), ==, 2 - i % 3);
+        } else {
+            g_assert_cmphex(qtest_readl(qts, TFLG(1)), ==, 1);
+            g_assert_true(qtest_get_irq(qts, 1));
+            g_assert_cmphex(qtest_readl(qts, CVAL(1)), ==, 2);
+            qtest_writel(qts, TFLG(1), 1);
+        }
+    }
+
+    /* Channel 0 stopped: the chained channel stops counting too */
+    qtest_writel(qts, TCTRL(0), 0);
+    qtest_clock_step(qts, 10 * NS_PER_MS);
+    g_assert_cmphex(qtest_readl(qts, TFLG(1)), ==, 0);
+
+    /* CHN on channel 0 has nothing to count: it runs on the clock */
+    qtest_writel(qts, TCTRL(0), TCTRL_CHN | TCTRL_TEN);
+    qtest_clock_step(qts, NS_PER_MS * 11 / 10);
+    g_assert_cmphex(qtest_readl(qts, TFLG(0)), ==, 1);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -289,6 +328,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-pit/ldval-next-reload",
                    test_ldval_next_reload);
     qtest_add_func("/mpc5744p-pit/rtos-tick", test_rtos_tick);
+    qtest_add_func("/mpc5744p-pit/chained", test_chained);
     qtest_add_func("/mpc5744p-pit/no-interrupt-without-tie",
                    test_no_interrupt_without_tie);
     qtest_add_func("/mpc5744p-pit/disabled", test_disabled);

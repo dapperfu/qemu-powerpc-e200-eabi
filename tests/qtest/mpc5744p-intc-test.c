@@ -208,6 +208,28 @@ static void test_peripheral_request(void)
     qtest_quit(qts);
 }
 
+/*
+ * Hardware vector mode: the core acknowledges as it takes the interrupt
+ * (that path needs a running core: tests/e200 devkit_irq). A read of
+ * INTC_IACKR0 does not acknowledge, so the request and CPR stay.
+ */
+static void test_hw_vector_iackr(void)
+{
+    QTestState *qts = intc_start();
+
+    qtest_writel(qts, IACKR, VTBA);
+    qtest_writel(qts, CPR, 0);
+    qtest_writel(qts, BCR, 1);
+    g_assert_cmphex(qtest_readl(qts, BCR), ==, 1);
+    qtest_writew(qts, PSR(5), PSR_CPU0 | 3);
+    qtest_writeb(qts, SSCIR(5), SSCIR_SET);
+    g_assert_true(request(qts));
+    g_assert_cmphex(qtest_readl(qts, IACKR), ==, VTBA);
+    g_assert_cmphex(qtest_readl(qts, CPR), ==, 0);
+    g_assert_true(request(qts));
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -220,6 +242,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-intc/priority-and-nesting",
                    test_priority_and_nesting);
     qtest_add_func("/mpc5744p-intc/sscir-word-write", test_sscir_word_write);
+    qtest_add_func("/mpc5744p-intc/hw-vector-iackr", test_hw_vector_iackr);
     qtest_add_func("/mpc5744p-intc/peripheral-request",
                    test_peripheral_request);
     return g_test_run();

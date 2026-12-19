@@ -25,6 +25,8 @@ typedef struct MPC5744PPITChannel {
     struct MPC5744PPITState *pit;
     ptimer_state *timer;
     qemu_irq irq;
+    int index;
+    uint32_t chain_cnt;     /* CVAL of a chained channel */
     uint32_t ldval;
     uint32_t tctrl;
     uint32_t tflg;

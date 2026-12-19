@@ -1174,6 +1174,18 @@ static void powerpc_excp_booke(PowerPCCPU *cpu, int excp)
             /* IACK the IRQ on delivery */
             env->spr[SPR_BOOKE_EPR] = ldl_phys(cs->as, env->mpic_iack);
         }
+        /*
+         * e200 fork: INTC hardware vector mode. The handler address is
+         * IVPR[0:15] || (IVPR[16:29] | p_voffset[0:13]) || 0b00
+         * (MPC5744PRM 15.8.5.5), p_voffset being the vector number.
+         */
+        if (env->ext_vector_cb) {
+            int vec = env->ext_vector_cb(env->ext_vector_opaque);
+
+            if (vec >= 0) {
+                vector = env->excp_prefix | ((uint32_t)vec << 2);
+            }
+        }
         break;
     case POWERPC_EXCP_ALIGN:     /* Alignment exception                      */
         /* e200 fork: ESR[VLEMI] when the faulting insn was VLE */
