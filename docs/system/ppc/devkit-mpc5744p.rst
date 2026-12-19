@@ -66,6 +66,56 @@ The NXP examples for the board say that LINFlexD_1 on PD9 and PD12 is
 the USB serial port. That is not true of Rev. E1, where it is LINFlexD_0;
 the examples' comments are not a source for this model.
 
+On-chip modules
+---------------
+
+The MPC5744P modules that the machine models, with the QOM paths under
+``/machine/soc`` and the limits of each. Modules not listed are
+unimplemented-device slots: their accesses are logged with
+``-d unimp`` and read 0. Module clocks are fixed until MC_CGM is
+modelled: 40 MHz for PIT_0 and STM_0 (``clock-frequency``), 80 MHz for
+the ADCs, 16 MHz (IRCOSC) for SWT_0.
+
+INTC_0 (``intc_0``)
+  Software vector mode: the handler reads ``INTC_IACKR0``, which
+  acknowledges the highest request above ``INTC_CPR0`` and pushes the
+  priority on the LIFO, and ends with a write of ``INTC_EOIR0``.
+  Hardware vector mode (``INTC_BCR[HVEN0]``): the core acknowledges as it
+  takes the external input and branches to ``IVPR | vector << 2``; the
+  vector table must be 64 KB aligned. Software interrupts through
+  ``INTC_SSCIR0-31``. Not modelled: the latency monitor, ``INTC_MMRC``.
+
+PIT_0 (``pit_0``)
+  Four channels, vectors 226-229, period ``LDVAL + 1`` cycles; a new
+  ``LDVAL`` applies at the next reload. Chained channels
+  (``TCTRL[CHN]``, channels 1-3) count the expiries of the channel
+  before. The usual RTOS tick source of the NXP examples.
+
+STM_0 (``stm_0``)
+  32-bit counter with the ``CR[CPS]`` prescaler and four compare
+  channels, vectors 36-39. ``CR[FRZ]`` has no effect.
+
+SWT_0 (``swt_0``)
+  Runs from reset as the chip does. A time-out resets the machine
+  (``-action watchdog=...``), or with ``CR[ITR]`` raises vector 32 first
+  and resets on the second consecutive time-out.
+
+ADC_0 to ADC_3 (``adc_0`` ... ``adc_3``)
+  Normal (one-shot and scan) and injected chains, software, external
+  and CTU triggers, ``CDR`` with ``VALID`` and ``OVERW``, presampling,
+  the 16 analog watchdogs, the DMA request, and the EOC, ER and WD
+  interrupts at vectors ``496 + 4n``, ``+ 1``, ``+ 2``. The analog inputs
+  are QOM properties ``input[0]`` to ``input[15]``, 12-bit codes; on the
+  board RV1 drives ``adc_1`` ``input[6]``. GPIO inputs ``trigger``,
+  ``jtrigger``, ``ctu-trigger[0-15]`` and ``dma-ack`` and the GPIO output
+  ``dma-req`` stand for the CTU and eDMA, which are not modelled.
+  Calibration and the self test end at once and pass; ``ADC_ER`` is never
+  raised.
+
+Also modelled: SIUL2 (GPIO, pad muxing, external interrupts), LINFlexD_0
+and LINFlexD_1, FlexCAN_0 to FlexCAN_2, DSPI_0 to DSPI_3, FlexPWM_0 and
+FlexPWM_1, and SSCM's boot search.
+
 Supplies and jumpers
 --------------------
 
@@ -116,6 +166,11 @@ Unresolved
 - Rev. B of the board (no schematic).
 - The default supply of J43 to J45 (the schematic disagrees with itself).
 - Pins 3 and 4 of P111, which the schematic does not show legibly.
+- Numbers and bits not yet checked against MPC5744PRM in this tree: the
+  vectors of SWT_0 (32), STM_0 (36-39) and ADC_0, ADC_2, ADC_3; the ADC's
+  ``CWSELR`` field order, ``PSCR[PREVAL0]`` encoding and ``MCR[EDGE]``
+  polarity; and, in INTC hardware vector mode, whether vectors 0-47
+  really share offsets with the fixed exception entries 0x00-0xBF.
 - Pads that the netlist does not place on any net (PB4, PB5, and every
   pad that the 144 LQFP does not bond out) are on no net of the model.
 
