@@ -195,7 +195,7 @@ qtests_ppc = \
 # e200 fork: the e200 boards are in qemu-system-e200
 qtests_e200 = \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5744P') ?                                          \
-    ['mpc5744p-swt-test', 'mpc5744p-crc-test', 'mpc5744p-linflexd-test', 'mpc5744p-boot-test',                        \
+    ['mpc5744p-swt-test', 'mpc5744p-crc-test', 'mpc5744p-fccu-test', 'mpc5744p-smpu-test', 'mpc5744p-xbic-test', 'mpc5744p-memu-test', 'mpc5744p-stcu2-test', 'mpc5744p-linflexd-test', 'mpc5744p-boot-test',                        \
      'mpc5744p-intc-test', 'mpc5744p-pit-test', 'mpc5744p-stm-test', 'mpc5744p-flexcan-test',                           \
      'mpc5744p-adc-test', 'mpc5744p-siul2-test', 'devkit-mpc5744p-test',                       \
      'devkit-mpc5744p-sil-test', 'mpc5744p-flexpwm-test',                                     \

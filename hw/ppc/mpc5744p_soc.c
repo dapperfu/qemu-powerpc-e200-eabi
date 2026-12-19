@@ -52,6 +52,8 @@
 #include "hw/misc/unimp.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
+#include "system/runstate.h"
+#include "hw/core/irq.h"
 
 /* Boot locations, lowest first (MPC5744PRM Table 5-4) */
 static const hwaddr mpc5744p_boot_locations[] = {
@@ -89,18 +91,13 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "etimer_2",   0xFBC28000, 16 * KiB },
     { "sgen_0",     0xFBC40000, 16 * KiB },
     { "srx_1",      0xFBE5C000, 16 * KiB },
-    { "fccu",       0xFBF58000, 16 * KiB },
     { "dmamux_1",   0xFBF6C000, 16 * KiB },
     { "cmu",        0xFBFB0200, 0x140 },        /* CMU_0-4 */
     { "pbridge_0",  0xFC000000, 16 * KiB },
     { "xbar_0",     0xFC004000, 16 * KiB },
-    { "smpu_0",     0xFC010000, 16 * KiB },
-    { "xbic_0",     0xFC018000, 16 * KiB },
     { "pram",       0xFC020000, 16 * KiB },
     { "pcm",        0xFC028000, 16 * KiB },
     { "pflash",     0xFC030000, 16 * KiB },
-    { "xbic_1",     0xFC034000, 16 * KiB },
-    { "eim",        0xFC07C000, 16 * KiB },
     { "dma_0",      0xFC0A0000, 16 * KiB },
     { "enet_0",     0xFC0B0000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
@@ -109,8 +106,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "etimer_1",   0xFFC24000, 16 * KiB },
     { "flexray_0",  0xFFE50000, 16 * KiB },
     { "srx_0",      0xFFE5C000, 16 * KiB },
-    { "stcu2",      0xFFF44000, 16 * KiB },
-    { "memu",       0xFFF50000, 16 * KiB },
     { "dmamux_0",   0xFFF6C000, 16 * KiB },
     { "wkpu",       0xFFF98000, 16 * KiB },
     { "mc_pcu",     0xFFFA0000, 16 * KiB },     /* with PMC at +0x400 */
@@ -128,6 +123,78 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
 static qemu_irq mpc5744p_intc_in(MPC5744PSoCState *s, int vector)
 {
     return qdev_get_gpio_in(DEVICE(&s->intc), vector - MPC5744P_INTC_NUM_SW);
+}
+
+/*
+ * The FCCU's reset reaction (NCF_CFG/NCFS_CFG: short or long functional
+ * reset) resets the chip through MC_RGM, which is the machine reset here.
+ */
+static void mpc5744p_fccu_reset_req(void *opaque, int n, int level)
+{
+    if (level) {
+        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+    }
+}
+
+/* FCCU, XBIC_0/1; SMPU_0 is realized before the core */
+static bool mpc5744p_realize_safety(MPC5744PSoCState *s, Error **errp)
+{
+    static const hwaddr xbic_base[] = {
+        MPC5744P_XBIC0_BASE, MPC5744P_XBIC1_BASE,
+    };
+    static const int xbic_ncf[] = {
+        MPC5744P_NCF_XBIC0, MPC5744P_NCF_XBIC1,
+    };
+    DeviceState *fccu = DEVICE(&s->fccu);
+    int i;
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(fccu), errp)) {
+        return false;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(fccu), 0, MPC5744P_FCCU_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(fccu), 0,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_ALARM));
+    sysbus_connect_irq(SYS_BUS_DEVICE(fccu), 1,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_CFG_TO));
+    /* IRQ 2, the NMI to the core, is not connected (Open items) */
+    for (i = 0; i < 2; i++) {
+        qdev_connect_gpio_out_named(fccu, "reset-req", i,
+            qemu_allocate_irq(mpc5744p_fccu_reset_req, s, i));
+    }
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->memu), errp)) {
+        return false;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->memu), 0, MPC5744P_MEMU_BASE);
+    for (i = 0; i < MPC5744P_MEMU_NUM_NCF; i++) {
+        qdev_connect_gpio_out_named(DEVICE(&s->memu), "ncf", i,
+            qdev_get_gpio_in_named(fccu, "ncf", MPC5744P_NCF_MEMU + i));
+    }
+    object_property_set_link(OBJECT(&s->eim), "memu", OBJECT(&s->memu),
+                             &error_abort);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->eim), errp)) {
+        return false;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->eim), 0, MPC5744P_EIM_BASE);
+    /* Self-test passes at reset; the shutdown test's reset is not wired */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->stcu2), errp)) {
+        return false;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->stcu2), 0, MPC5744P_STCU2_BASE);
+    for (i = 0; i < MPC5744P_STCU2_NUM_NCF; i++) {
+        qdev_connect_gpio_out_named(DEVICE(&s->stcu2), "ncf", i,
+            qdev_get_gpio_in_named(fccu, "ncf", MPC5744P_NCF_STCU2 + i));
+    }
+
+    for (i = 0; i < MPC5744P_NUM_XBIC; i++) {
+        if (!sysbus_realize(SYS_BUS_DEVICE(&s->xbic[i]), errp)) {
+            return false;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(&s->xbic[i]), 0, xbic_base[i]);
+        qdev_connect_gpio_out_named(DEVICE(&s->xbic[i]), "ncf", 0,
+            qdev_get_gpio_in_named(fccu, "ncf", xbic_ncf[i]));
+    }
+    return true;
 }
 
 static uint32_t mpc5744p_ldl(hwaddr addr)
@@ -273,6 +340,13 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "swt_0", &s->swt, TYPE_MPC5744P_SWT);
     object_initialize_child(obj, "sscm", &s->sscm, TYPE_MPC5744P_SSCM);
     object_initialize_child(obj, "crc", &s->crc, TYPE_MPC5744P_CRC);
+    object_initialize_child(obj, "fccu", &s->fccu, TYPE_MPC5744P_FCCU);
+    object_initialize_child(obj, "memu", &s->memu, TYPE_MPC5744P_MEMU);
+    object_initialize_child(obj, "eim", &s->eim, TYPE_MPC5744P_EIM);
+    object_initialize_child(obj, "stcu2", &s->stcu2, TYPE_MPC5744P_STCU2);
+    object_initialize_child(obj, "smpu_0", &s->smpu, TYPE_MPC5744P_SMPU);
+    object_initialize_child(obj, "xbic_0", &s->xbic[0], TYPE_MPC5744P_XBIC);
+    object_initialize_child(obj, "xbic_1", &s->xbic[1], TYPE_MPC5744P_XBIC);
     object_initialize_child(obj, "intc_0", &s->intc, TYPE_MPC5744P_INTC);
     object_initialize_child(obj, "pit_0", &s->pit, TYPE_MPC5744P_PIT);
     object_initialize_child(obj, "stm_0", &s->stm, TYPE_MPC5744P_STM);
@@ -436,10 +510,25 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
 
+    /*
+     * SMPU_0 sits between the core and the crossbar: the core's memory is
+     * its upstream region. The loader, qtest and the boot search use the
+     * system bus directly and are not checked.
+     */
+    object_property_set_link(OBJECT(&s->smpu), "downstream",
+                             OBJECT(sysmem), &error_abort);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->smpu), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->smpu), 0, MPC5744P_SMPU0_BASE);
+
     /* Core */
     cpuobj = object_new(s->cpu_type);
     object_property_add_child(OBJECT(s), "cpu", cpuobj);
     object_unref(cpuobj);
+    object_property_set_link(cpuobj, "memory",
+        OBJECT(sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->smpu), 1)),
+        &error_abort);
     if (!qdev_realize(DEVICE(cpuobj), NULL, errp)) {
         return;
     }
@@ -525,6 +614,10 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     /* Hardware vector mode: the core acknowledges through the INTC */
     s->cpu->env.ext_vector_cb = mpc5744p_intc_hw_vector;
     s->cpu->env.ext_vector_opaque = &s->intc;
+
+    if (!mpc5744p_realize_safety(s, errp)) {
+        return;
+    }
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {

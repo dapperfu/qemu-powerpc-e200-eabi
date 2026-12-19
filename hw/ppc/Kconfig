@@ -160,6 +160,12 @@ config MPC5744P_SOC
     select MPC5744P_LINFLEXD
     select MPC5744P_SWT
     select MPC5744P_CRC
+    select MPC5744P_FCCU
+    select MPC5744P_MEMU
+    select MPC5744P_EIM
+    select MPC5744P_STCU2
+    select MPC5744P_SMPU
+    select MPC5744P_XBIC
     select MPC5744P_SSCM
     select MPC5744P_INTC
     select MPC5744P_PIT

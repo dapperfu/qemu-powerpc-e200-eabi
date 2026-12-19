@@ -20,6 +20,12 @@
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
 #include "hw/misc/mpc5744p_crc.h"
+#include "hw/misc/mpc5744p_eim.h"
+#include "hw/misc/mpc5744p_fccu.h"
+#include "hw/misc/mpc5744p_memu.h"
+#include "hw/misc/mpc5744p_stcu2.h"
+#include "hw/misc/mpc5744p_smpu.h"
+#include "hw/misc/mpc5744p_xbic.h"
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
@@ -73,6 +79,21 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_STM0_BASE          0xFC068000
 #define MPC5744P_CGM_BASE           0xFFFB0000
 #define MPC5744P_SIUL2_BASE         0xFFFC0000
+#define MPC5744P_FCCU_BASE          0xFBF58000
+#define MPC5744P_SMPU0_BASE         0xFC010000
+#define MPC5744P_XBIC0_BASE         0xFC018000
+#define MPC5744P_EIM_BASE           0xFC07C000
+#define MPC5744P_STCU2_BASE         0xFFF44000
+#define MPC5744P_MEMU_BASE          0xFFF50000
+#define MPC5744P_NCF_STCU2          7       /* 7-9 */
+#define MPC5744P_NCF_MEMU           15      /* 15-23 */
+#define MPC5744P_XBIC1_BASE         0xFC034000
+#define MPC5744P_IRQ_FCCU_ALARM     488
+#define MPC5744P_IRQ_FCCU_CFG_TO    489
+/* FCCU NCF inputs (RM Addendum Table 2-22) */
+#define MPC5744P_NCF_XBIC0          38
+#define MPC5744P_NCF_XBIC1          59
+#define MPC5744P_NUM_XBIC           2
 #define MPC5744P_CRC_BASE           0xFFF64000
 #define MPC5744P_SSCM_BASE          0xFFFF8000
 #define MPC5744P_BAM_BASE           0xFFFFC000
@@ -146,6 +167,12 @@ struct MPC5744PSoCState {
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
     MPC5744PCRCState crc;
+    MPC5744PFCCUState fccu;
+    MPC5744PMEMUState memu;
+    MPC5744PEIMState eim;
+    MPC5744PSTCU2State stcu2;
+    MPC5744PSMPUState smpu;
+    MPC5744PXBICState xbic[MPC5744P_NUM_XBIC];
     E200TestDevState testdev;
 };
 
