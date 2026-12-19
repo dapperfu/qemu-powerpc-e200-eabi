@@ -11,8 +11,9 @@
  *     TFLG (TIF, write 1 to clear). A channel counts down from LDVAL and
  *     sets TIF when it reaches 0, then reloads: the period is LDVAL + 1
  *     clock cycles. A new LDVAL is taken at the next reload (41.4.1.1).
- * The module clock is the "clock-frequency" property (40 MHz, what the NXP
- * examples set PBRIDGEx_CLK to) until MC_CGM is modelled (plan Q6).
+ * The module clock is the "clk" input, PBRIDGEx_CLK on the MPC5744P
+ * (Figure 13-3); a PIT whose "clk" is not connected runs at its
+ * "clock-frequency" property instead.
  *   - chained channels (41.4.1.3): with TCTRL[CHN] set, channel n > 0
  *     counts the expiries of channel n - 1 instead of clock cycles, from
  *     LDVAL down to 0; the trigger that finds it at 0 sets its TIF and
@@ -33,6 +34,7 @@
 #include "qapi/error.h"
 #include "hw/timer/mpc5744p_pit.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 
@@ -244,11 +246,36 @@ static void pit_reset(DeviceState *dev)
     }
 }
 
+/* Give every channel the period of the module clock */
+static void pit_set_period(MPC5744PPITState *s)
+{
+    int i;
+
+    for (i = 0; i < MPC5744P_PIT_NUM_CHANNELS; i++) {
+        MPC5744PPITChannel *c = &s->ch[i];
+
+        ptimer_transaction_begin(c->timer);
+        if (clock_has_source(s->clk)) {
+            ptimer_set_period_from_clock(c->timer, s->clk, 1);
+        } else {
+            ptimer_set_freq(c->timer, s->freq_hz);
+        }
+        ptimer_transaction_commit(c->timer);
+    }
+}
+
+static void pit_clk_update(void *opaque, ClockEvent event)
+{
+    pit_set_period(opaque);
+}
+
 static void pit_init(Object *obj)
 {
     MPC5744PPITState *s = MPC5744P_PIT(obj);
     int i;
 
+    s->clk = qdev_init_clock_in(DEVICE(obj), "clk", pit_clk_update, s,
+                                ClockUpdate);
     memory_region_init_io(&s->mmio, obj, &pit_ops, s, TYPE_MPC5744P_PIT,
                           MPC5744P_PIT_MMIO_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
@@ -264,19 +291,16 @@ static void pit_realize(DeviceState *dev, Error **errp)
     MPC5744PPITState *s = MPC5744P_PIT(dev);
     int i;
 
-    if (s->freq_hz == 0) {
+    if (!clock_has_source(s->clk) && s->freq_hz == 0) {
         error_setg(errp, "%s: clock-frequency must not be 0",
                    TYPE_MPC5744P_PIT);
         return;
     }
     for (i = 0; i < MPC5744P_PIT_NUM_CHANNELS; i++) {
-        MPC5744PPITChannel *c = &s->ch[i];
-
-        c->timer = ptimer_init(pit_hit, c, PTIMER_POLICY_LEGACY);
-        ptimer_transaction_begin(c->timer);
-        ptimer_set_freq(c->timer, s->freq_hz);
-        ptimer_transaction_commit(c->timer);
+        s->ch[i].timer = ptimer_init(pit_hit, &s->ch[i],
+                                     PTIMER_POLICY_LEGACY);
     }
+    pit_set_period(s);
 }
 
 static const VMStateDescription vmstate_pit_channel = {

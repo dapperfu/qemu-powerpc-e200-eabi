@@ -13,6 +13,7 @@
 
 #include "hw/core/sysbus.h"
 #include "hw/core/ptimer.h"
+#include "hw/core/clock.h"
 #include "qom/object.h"
 
 #define TYPE_MPC5744P_PIT "mpc5744p-pit"
@@ -36,7 +37,8 @@ struct MPC5744PPITState {
     SysBusDevice parent_obj;
 
     MemoryRegion mmio;
-    uint32_t freq_hz;       /* property: the module clock */
+    uint32_t freq_hz;       /* property: the clock without "clk" */
+    Clock *clk;
     uint32_t mcr;
     MPC5744PPITChannel ch[MPC5744P_PIT_NUM_CHANNELS];
 };
