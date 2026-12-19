@@ -50,6 +50,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
+#include "net/net.h"
 #include "system/address-spaces.h"
 #include "system/memory.h"
 
@@ -102,7 +103,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "xbic_1",     0xFC034000, 16 * KiB },
     { "eim",        0xFC07C000, 16 * KiB },
     { "dma_0",      0xFC0A0000, 16 * KiB },
-    { "enet_0",     0xFC0B0000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
     { "ctu_1",      0xFFC14000, 16 * KiB },
@@ -275,6 +275,7 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "sscm", &s->sscm, TYPE_MPC5744P_SSCM);
     object_initialize_child(obj, "intc_0", &s->intc, TYPE_MPC5744P_INTC);
     object_initialize_child(obj, "pit_0", &s->pit, TYPE_MPC5744P_PIT);
+    object_initialize_child(obj, "enet_0", &s->enet, TYPE_IMX_ENET);
     object_initialize_child(obj, "stm_0", &s->stm, TYPE_MPC5744P_STM);
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("can_%d", i);
@@ -655,6 +656,25 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
                 mpc5744p_intc_in(s, MPC5744P_IRQ_DSPI0 +
                                     i * MPC5744P_IRQ_DSPI_STRIDE + j));
         }
+    }
+
+    /*
+     * ENET_0: the i.MX ENET with big-endian registers and descriptors
+     * (MPC5744PRM 53.1), its own MII PHY at address 0, and -nic.
+     * Vectors: timer, transmit, receive, error and generic (Table 7-16).
+     */
+    qdev_prop_set_bit(DEVICE(&s->enet), "big-endian", true);
+    /* ENET_TIME_CLK: IRCOSC until MC_CGM gives the auxiliary clock 11 */
+    qdev_prop_set_uint32(DEVICE(&s->enet), "ptp-clock-hz",
+                         MPC5744P_IRCOSC_HZ);
+    qemu_configure_nic_device(DEVICE(&s->enet), true, NULL);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->enet), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->enet), 0, MPC5744P_ENET0_BASE);
+    for (i = 0; i < IMX_ETH_NUM_SPLIT_IRQS; i++) {
+        qdev_connect_gpio_out_named(DEVICE(&s->enet), "irq-split", i,
+            mpc5744p_intc_in(s, MPC5744P_IRQ_ENET0_TIMER + i));
     }
 
     mpc5744p_soc_wire_pads(s);

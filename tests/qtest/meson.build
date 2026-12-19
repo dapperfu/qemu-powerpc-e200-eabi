@@ -199,7 +199,8 @@ qtests_e200 = \
      'mpc5744p-intc-test', 'mpc5744p-pit-test', 'mpc5744p-stm-test', 'mpc5744p-flexcan-test',                           \
      'mpc5744p-adc-test', 'mpc5744p-siul2-test', 'devkit-mpc5744p-test',                       \
      'devkit-mpc5744p-sil-test', 'mpc5744p-flexpwm-test',                                     \
-     'mpc5744p-dspi-test', 'devkit-mpc5744p-bus-test'] : []) +                                    \
+     'mpc5744p-dspi-test', 'devkit-mpc5744p-bus-test',                                         \
+     'mpc5744p-enet-test'] : []) +                                    \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
     ['devkit-mpc5748g-test'] : [])
 

@@ -20,6 +20,7 @@
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
 #include "hw/misc/mpc5744p_sscm.h"
+#include "hw/net/imx_fec.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
 #include "hw/timer/mpc5744p_flexpwm.h"
@@ -67,6 +68,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_DSPI3_BASE         0xFBE74000
 #define MPC5744P_CAN0_BASE          0xFFEC0000
 #define MPC5744P_CAN_STRIDE         0x4000
+#define MPC5744P_ENET0_BASE         0xFC0B0000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_PIT0_BASE          0xFFF84000
 #define MPC5744P_STM0_BASE          0xFC068000
@@ -88,6 +90,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 /* SWT_0 and STM_0 vectors: not checked against Table 22-x locally */
 #define MPC5744P_IRQ_SWT0           32
 #define MPC5744P_IRQ_STM0_CH0       36
+#define MPC5744P_IRQ_ENET0_TIMER    216     /* then TX, RX, error */
 #define MPC5744P_IRQ_PIT0_CH0       226
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
@@ -137,6 +140,7 @@ struct MPC5744PSoCState {
     MPC5744PPITState pit;
     MPC5744PSTMState stm;
     MPC5744PFlexCANState flexcan[MPC5744P_NUM_FLEXCAN];
+    IMXFECState enet;
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
     MPC5744PADCState adc[MPC5744P_NUM_ADC];
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
