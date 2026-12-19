@@ -492,3 +492,8 @@ mpc5744p_mc_me_read(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRI
 mpc5744p_mc_me_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " <- 0x%" PRIx64 " size %u"
 mpc5744p_mc_me_request(unsigned from, unsigned to) "mode %u -> %u requested"
 mpc5744p_mc_me_enter(unsigned mode) "mode %u entered"
+
+# mpc5744p_rgm.c (e200 fork)
+mpc5744p_rgm_read(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " -> 0x%" PRIx64 " size %u"
+mpc5744p_rgm_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx64 " <- 0x%" PRIx64 " size %u"
+mpc5744p_rgm_event(int source) "reset source %d"

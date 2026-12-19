@@ -20,6 +20,7 @@
 #include "hw/misc/e200_testdev.h"
 #include "hw/misc/mpc5744p_cgm.h"
 #include "hw/misc/mpc5744p_mc_me.h"
+#include "hw/misc/mpc5744p_rgm.h"
 #include "hw/misc/mpc5744p_sscm.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
@@ -65,6 +66,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_CAN_STRIDE         0x4000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_PIT0_BASE          0xFFF84000
+#define MPC5744P_RGM_BASE           0xFFFA8000
 #define MPC5744P_CGM_BASE           0xFFFB0000
 #define MPC5744P_MC_ME_BASE         0xFFFB8000
 #define MPC5744P_SIUL2_BASE         0xFFFC0000
@@ -86,6 +88,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_PIT0_CH0       226
 #define MPC5744P_IRQ_XOSC           242
 #define MPC5744P_IRQ_MC_ME_SAFE     251     /* to 254 */
+#define MPC5744P_IRQ_MC_RGM         255
 #define MPC5744P_IRQ_SIUL2_EIRQ0     243
 #define MPC5744P_IRQ_DSPI0          259
 #define MPC5744P_IRQ_DSPI_STRIDE    9
@@ -133,6 +136,7 @@ struct MPC5744PSoCState {
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
     MPC5744PCGMState cgm;
     MPC5744PMCMEState mc_me;
+    MPC5744PRGMState rgm;
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;
     E200TestDevState testdev;

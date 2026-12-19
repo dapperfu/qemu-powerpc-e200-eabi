@@ -119,7 +119,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "dmamux_0",   0xFFF6C000, 16 * KiB },
     { "wkpu",       0xFFF98000, 16 * KiB },
     { "mc_pcu",     0xFFFA0000, 16 * KiB },     /* with PMC at +0x400 */
-    { "mc_rgm",     0xFFFA8000, 16 * KiB },
     /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "sipi_0",     0xFFFD0000, 16 * KiB },
@@ -294,6 +293,7 @@ static void mpc5744p_soc_init(Object *obj)
     }
     object_initialize_child(obj, "mc_cgm", &s->cgm, TYPE_MPC5744P_CGM);
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
+    object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
     object_initialize_child(obj, "siul2", &s->siul2, TYPE_MPC5744P_SIUL2);
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         g_autofree char *name = g_strdup_printf("dspi_%d", i);
@@ -539,6 +539,28 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         sysbus_connect_irq(SYS_BUS_DEVICE(&s->mc_me), i,
                            mpc5744p_intc_in(s, MPC5744P_IRQ_MC_ME_SAFE + i));
     }
+
+    /*
+     * MC_RGM takes the software resets of MC_ME and the SWT reset
+     * requests, and gives MC_ME its SAFE request
+     */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->rgm), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->rgm), 0, MPC5744P_RGM_BASE);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->rgm), 0,
+                       mpc5744p_intc_in(s, MPC5744P_IRQ_MC_RGM));
+    qdev_connect_gpio_out_named(DEVICE(&s->rgm), "safe-request", 0,
+        qdev_get_gpio_in_named(DEVICE(&s->mc_me), "safe-request", 0));
+    qdev_connect_gpio_out_named(DEVICE(&s->mc_me), "reset-func", 0,
+        qdev_get_gpio_in_named(DEVICE(&s->rgm), "event",
+                               MPC5744P_RGM_EV_SOFT_FUNC));
+    qdev_connect_gpio_out_named(DEVICE(&s->mc_me), "reset-dest", 0,
+        qdev_get_gpio_in_named(DEVICE(&s->rgm), "event",
+                               MPC5744P_RGM_EV_SOFT_DEST));
+    qdev_connect_gpio_out_named(DEVICE(&s->swt), "reset-request", 0,
+        qdev_get_gpio_in_named(DEVICE(&s->rgm), "event",
+                               MPC5744P_RGM_EV_SWT));
 
     /* LINFlexD: RXI, TXI and ERR, four vectors apart (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
