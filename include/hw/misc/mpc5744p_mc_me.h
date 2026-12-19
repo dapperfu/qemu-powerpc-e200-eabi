@@ -42,6 +42,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PMCMEState, MPC5744P_MC_ME)
  * GPIO in "safe-request": the hardware SAFE request of MC_RGM (level)
  * GPIO out "reset-func", "reset-dest": a software reset request to
  * MC_RGM (pulses), from MCTL TARGET_MODE 0000 and 1111
+ * GPIO out "mode-requested": high once software has requested a mode
+ * change since the reset; until then the FCCU's NMIOUT is masked
+ * (MPC5744PRM Addendum 3.7.5)
  */
 #define MPC5744P_MC_ME_NUM_IRQ      4
 
@@ -52,6 +55,7 @@ struct MPC5744PMCMEState {
     qemu_irq irq[MPC5744P_MC_ME_NUM_IRQ];
     qemu_irq reset_func;
     qemu_irq reset_dest;
+    qemu_irq mode_requested_irq;
     QEMUTimer *timer;
     MPC5744PCGMState *cgm;
 
@@ -73,6 +77,7 @@ struct MPC5744PMCMEState {
     uint32_t parent_mode;
     bool mtrans;
     bool key_ok;                /* the first MCTL write had KEY 0x5AF0 */
+    bool mode_requested;        /* a software request since the reset */
     bool safe_req;
 };
 

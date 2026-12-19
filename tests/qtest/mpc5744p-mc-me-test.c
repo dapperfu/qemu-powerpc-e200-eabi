@@ -220,6 +220,31 @@ static void test_reset_request(void)
     qtest_quit(qts);
 }
 
+/*
+ * "mode-requested" (the FCCU NMIOUT mask, Addendum 3.7.5): low from the
+ * reset until software asks for a mode, invalid requests and the key
+ * alone not counting
+ */
+static void test_mode_requested(void)
+{
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/mc_me",
+                                  "mode-requested");
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_writel(qts, ME_MCTL, (DRUN << 28) | 0x5AF0);
+    g_assert_false(qtest_get_irq(qts, 0));
+    /* HALT0 is disabled in ME: S_DMA, no request */
+    request(qts, HALT0);
+    g_assert_false(qtest_get_irq(qts, 0));
+    request(qts, DRUN);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_qmp_assert_success(qts, "{'execute': 'system_reset'}");
+    qtest_qmp_eventwait(qts, "RESET");
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -231,5 +256,6 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-mc-me/invalid-transitions",
                    test_invalid_transitions);
     qtest_add_func("/mpc5744p-mc-me/reset-request", test_reset_request);
+    qtest_add_func("/mpc5744p-mc-me/mode-requested", test_mode_requested);
     return g_test_run();
 }
