@@ -19,10 +19,13 @@
 #include "qemu/osdep.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
+#include "hw/net/can_bit.h"
 
 #define CAN0        0xFFEC0000
 #define CAN1        0xFFEC4000
 #define MCR         0x00
+#define CTRL1       0x04
+#define ESR1        0x20
 #define RXMGMASK    0x10
 #define RX14MASK    0x14
 #define IMASK1      0x28
@@ -510,6 +513,208 @@ static void test_pins(void)
     qtest_quit(qts);
 }
 
+/*
+ * Without a can-bus, CAN_0 is on its pins. The test is the rest of the
+ * bus: a CAN node (hw/net/can/can_bit.c) and a wired-AND of its level
+ * with CAN Tx, put on CAN Rx. CTRL1 0x04DB0086 with the 40 MHz crystal,
+ * as the board's examples set it: 125 ns quanta, 16 to the bit, 500
+ * kbit/s, sample point at quantum 12.
+ */
+#define CAN0_PATH       "/machine/soc/can_0"
+#define CTRL1_500K      0x04DB0086
+#define TQ_NS           125
+#define TQ_PER_BIT      16
+#define SAMPLE_TQ       12
+#define ESR1_ACKERR     0x00002000
+#define ESR1_BIT0ERR    0x00004000
+#define ESR1_ERRINT     0x00000002
+#define ESR1_IDLE       0x00000080
+
+typedef struct Remote {
+    CanBitNode node;
+    int tick;                       /* quanta into its bit */
+    bool bus;
+    const qemu_can_frame *pending;
+    qemu_can_frame rx;
+    int rx_count;
+    int tx_count;
+    int err_count;
+} Remote;
+
+static void remote_init(Remote *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->node.ack = true;
+    r->node.error_flag = true;
+    r->bus = true;
+    can_bit_reset(&r->node);
+}
+
+static void remote_run(QTestState *qts, Remote *r, int bits)
+{
+    int i;
+
+    for (i = 0; i < bits * TQ_PER_BIT; i++) {
+        bool tx = qtest_get_irq(qts, 0);
+        bool bus;
+
+        if (r->tick == 0 && r->pending && can_bit_idle(&r->node)) {
+            can_bit_begin_tx(&r->node, r->pending);
+        }
+        bus = tx && can_bit_level(&r->node);
+        if (!bus && can_bit_idle(&r->node)) {
+            /* SOF from CAN_0: hard synchronisation */
+            can_bit_begin_rx(&r->node);
+            r->tick = 0;
+        }
+        if (bus != r->bus) {
+            r->bus = bus;
+            qtest_set_irq_in(qts, CAN0_PATH, "rx", 0, bus);
+        }
+        if (r->tick == SAMPLE_TQ) {
+            switch (can_bit_sample(&r->node, bus)) {
+            case CAN_BIT_EV_RX:
+                r->rx = *can_bit_frame(&r->node);
+                r->rx_count++;
+                break;
+            case CAN_BIT_EV_TX:
+                r->pending = NULL;
+                r->tx_count++;
+                break;
+            case CAN_BIT_EV_ERROR:
+                r->err_count++;
+                break;
+            default:
+                break;
+            }
+        }
+        qtest_clock_step(qts, TQ_NS);
+        r->tick = (r->tick + 1) % TQ_PER_BIT;
+    }
+}
+
+static QTestState *can_start_bits(Remote *r)
+{
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    qtest_irq_intercept_out_named(qts, CAN0_PATH, "tx");
+    mux_can0(qts, true, true);
+    qtest_set_irq_in(qts, CAN0_PATH, "rx", 0, 1);
+    wr(qts, CAN0, CTRL1, CTRL1_500K);
+    wr(qts, CAN0, MCR, MCR_RUN);
+    remote_init(r);
+    /* Both join the bus after eleven recessive bits */
+    remote_run(qts, r, 12);
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & ESR1_IDLE, ==, ESR1_IDLE);
+    return qts;
+}
+
+static void test_bits_receive(void)
+{
+    qemu_can_frame f = { .can_id = 0x123, .can_dlc = 4,
+                         .data = { 0xDE, 0xAD, 0xBE, 0xEF } };
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+
+    wr(qts, CAN0, MB_ID(4), STD(0x123));
+    wr(qts, CAN0, MB_CS(4), CS(RX_EMPTY, 0));
+    r.pending = &f;
+    remote_run(qts, &r, 100);
+    /* CAN_0 acknowledged it */
+    g_assert_cmpint(r.tx_count, ==, 1);
+    g_assert_cmpint(r.err_count, ==, 0);
+    g_assert_cmphex(rd(qts, CAN0, IFLAG1), ==, 1 << 4);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(4))), ==, RX_FULL);
+    g_assert_cmpint(DLC(rd(qts, CAN0, MB_CS(4))), ==, 4);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(4)), ==, 0xDEADBEEF);
+    qtest_quit(qts);
+}
+
+static void test_bits_transmit(void)
+{
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+
+    wr(qts, CAN0, MCR, MCR_RUN | MCR_SRXDIS);
+    can_send(qts, CAN0, 0, CS_IDE | CS_SRR, 0x18FF0001, 2, 0xA55A0000, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_DATA);
+    remote_run(qts, &r, 120);
+    g_assert_cmpint(r.rx_count, ==, 1);
+    g_assert_cmphex(r.rx.can_id, ==, 0x18FF0001 | QEMU_CAN_EFF_FLAG);
+    g_assert_cmpint(r.rx.can_dlc, ==, 2);
+    g_assert_cmphex(r.rx.data[0], ==, 0xA5);
+    g_assert_cmphex(r.rx.data[1], ==, 0x5A);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
+    g_assert_cmphex(rd(qts, CAN0, IFLAG1), ==, 1 << 0);
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & ~ESR1_IDLE, ==, 0x00040000);
+    qtest_quit(qts);
+}
+
+static void test_bits_arbitration(void)
+{
+    qemu_can_frame f = { .can_id = 0x100, .can_dlc = 1, .data = { 0x11 } };
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+
+    wr(qts, CAN0, MB_ID(4), STD(0x100));
+    wr(qts, CAN0, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN0, MCR, MCR_RUN | MCR_SRXDIS);
+    /* Both start with the same bit: the lower identifier wins */
+    r.pending = &f;
+    can_send(qts, CAN0, 0, 0, STD(0x200), 1, 0x22000000, 0);
+    remote_run(qts, &r, 200);
+    g_assert_cmpint(r.tx_count, ==, 1);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(4))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(4)), ==, 0x11000000);
+    /* Then CAN_0 sends its frame */
+    g_assert_cmpint(r.rx_count, ==, 1);
+    g_assert_cmphex(r.rx.can_id, ==, 0x200);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
+    g_assert_cmpint(r.err_count, ==, 0);
+    qtest_quit(qts);
+}
+
+static void test_bits_no_ack(void)
+{
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+
+    r.node.ack = false;
+    can_send(qts, CAN0, 0, 0, STD(0x321), 1, 0x01000000, 0);
+    remote_run(qts, &r, 70);
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & (ESR1_ACKERR | ESR1_ERRINT), ==,
+                    ESR1_ACKERR | ESR1_ERRINT);
+    /* Read clears the error bits; the frame is still to be sent */
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & ESR1_ACKERR, ==, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_DATA);
+    g_assert_cmphex(rd(qts, CAN0, IFLAG1), ==, 0);
+
+    /* Acknowledged the next time round */
+    r.node.ack = true;
+    remote_run(qts, &r, 120);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
+    g_assert_cmphex(r.rx.can_id, ==, 0x321);
+    qtest_quit(qts);
+}
+
+/* With CAN Rx from no pad, CAN_0 stays off the bus */
+static void test_bits_unrouted(void)
+{
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+
+    mux_can0(qts, true, false);
+    can_send(qts, CAN0, 0, 0, STD(0x55), 0, 0, 0);
+    remote_run(qts, &r, 50);
+    /* Not on the bus: no bit leaves CAN Tx and the buffer waits */
+    g_assert_cmpint(r.rx_count + r.err_count, ==, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_DATA);
+    mux_can0(qts, true, true);
+    remote_run(qts, &r, 80);
+    g_assert_cmpint(r.rx_count, ==, 1);
+    qtest_quit(qts);
+}
+
 /* Firmware fills the data field byte by byte */
 static void test_byte_writes(void)
 {
@@ -546,5 +751,11 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-flexcan/byte-writes", test_byte_writes);
     qtest_add_func("/mpc5744p-flexcan/pins", test_pins);
     qtest_add_func("/mpc5744p-flexcan/candump-log", test_candump_log);
+    qtest_add_func("/mpc5744p-flexcan/bits/receive", test_bits_receive);
+    qtest_add_func("/mpc5744p-flexcan/bits/transmit", test_bits_transmit);
+    qtest_add_func("/mpc5744p-flexcan/bits/arbitration",
+                   test_bits_arbitration);
+    qtest_add_func("/mpc5744p-flexcan/bits/no-ack", test_bits_no_ack);
+    qtest_add_func("/mpc5744p-flexcan/bits/unrouted", test_bits_unrouted);
     return g_test_run();
 }

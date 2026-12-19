@@ -372,7 +372,8 @@ static void mpc5744p_soc_wire_pads(MPC5744PSoCState *s)
 
         mpc5744p_pad_out(s, dev, MPC5744P_FLEXCAN_TX, 0,
                          MPC5744P_FLEXCAN_TX_ROUTED, module, "TXD");
-        mpc5744p_pad_in(s, dev, NULL, 0, MPC5744P_FLEXCAN_RX_ROUTED,
+        mpc5744p_pad_in(s, dev, MPC5744P_FLEXCAN_RX, 0,
+                        MPC5744P_FLEXCAN_RX_ROUTED,
                         module, "RXD");
     }
     for (i = 0; i < MPC5744P_NUM_FLEXPWM; i++) {

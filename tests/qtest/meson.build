@@ -433,6 +433,7 @@ if get_option('replication').allowed()
 endif
 
 qtests = {
+  'mpc5744p-flexcan-test': [meson.project_source_root() / 'hw/net/can/can_bit.c'],
   'aspeed-acry-test': [files('aspeed-acry-test.c'),
                        crypto],
   'aspeed_hace-test': [files('aspeed-hace-utils.c', 'aspeed_hace-test.c'),
