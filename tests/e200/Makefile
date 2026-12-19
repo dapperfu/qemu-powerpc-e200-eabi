@@ -97,8 +97,7 @@ DEVKIT_ELFS := $(foreach i,$(DEVKIT_IMAGES) $(SIL_IMAGES), \
 DEVKIT_UNSUPPORTED := \
   "eDMA: no model, dma_0 and dmamux_0/1 are unimplemented slots" \
   "SPI: no model, dspi_0-3 are unimplemented slots" \
-  "PWM: no model, flexpwm_0/1 are unimplemented slots" \
-  "eTimer, CTU: no model (etimer_0-2, ctu_0/1 unimplemented; STM_0 has qtests)" \
+  "FlexPWM, CTU, SGEN: qtests only (eTimer_0 PWM is tested here)" \
   "ADC_0, ADC_2, ADC_3: qtests only (ADC_1 is tested here)" \
   "I2C: the MPC5744P has none (MPC5744PRM Table 5-1)" \
   "core timers: the e200z4251n3 has none (MPC5744PRM 15.8.5)" \

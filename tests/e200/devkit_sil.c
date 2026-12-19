@@ -18,6 +18,11 @@
  *     an input with its pull-down on (SCH-29333 E1 sheet 10);
  *   - the green LED (PC12) is lit while the potentiometer (ADC1_AN6) is
  *     above half scale;
+ *   - header pin J5-1 (PA0, ETC0 of eTimer_0 by MSCR[SSS] 1, Table 4-7)
+ *     carries a PWM from eTimer_0 channel 0 in variable frequency mode
+ *     (39.4.2.12): MOTC_CLK is IRCOSC through MC_CGM divider 0 (27.3),
+ *     16 MHz, and the output is low for COMP1 + 1 = 1000 counts and high
+ *     for COMP2 + 1 = 500, 62.5 us and 31.25 us;
  *   - SW2 (PF13) ends the program: main() returns 0, which devkit_crt0.S
  *     passes to the test device as QEMU's exit status.
  * The LEDs are lit by a low level and the buttons are high when pressed,
@@ -27,7 +32,7 @@
  * for the e200z4251n3; the interrupt entry is devkit_crt0.S's.
  *
  * Register layouts cite MPC5744PRM Rev. 6: SIUL2 16.2.3-16.2.14, INTC
- * 21.5, PIT 44.3, ADC 36.4 (devkit.h).
+ * 21.5, PIT 44.3, ADC 36.4 (devkit.h), eTimer 39.3.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -49,6 +54,23 @@
 #define HEARTBEAT_LDVAL 9999
 
 #define HALF_SCALE  2048
+
+#define J5_1        PAD('A', 0)
+/* MC_CGM auxiliary clock 0 (27.3): select IRCOSC, divider 0 on */
+#define CGM_AC0_SC  0xFFFB0800
+#define CGM_AC0_DC0 0xFFFB0808
+#define CGM_DC_DE   0x80000000u
+/* eTimer_0 channel 0 (39.3) */
+#define ETIMER0             0xFBC20000
+#define ETIMER_COMP1        (ETIMER0 + 0x00)
+#define ETIMER_COMP2        (ETIMER0 + 0x02)
+#define ETIMER_LOAD         (ETIMER0 + 0x08)
+#define ETIMER_CTRL1        (ETIMER0 + 0x0E)
+#define ETIMER_CTRL2        (ETIMER0 + 0x10)
+#define ETIMER_CTRL1_PWM    0x3840  /* count MOTC_CLK / 1, LENGTH */
+#define ETIMER_CTRL2_PWM    0x8004  /* OEN, alternate compares */
+#define PWM_LOW_COUNTS      1000
+#define PWM_HIGH_COUNTS     500
 
 /* The state of the blue LED, which the SW1 handler toggles */
 static volatile int blue_lit;
@@ -111,6 +133,16 @@ int main(void)
     REG32(PIT_MCR) = 0;
     REG32(PIT_LDVAL(HEARTBEAT_CH)) = HEARTBEAT_LDVAL;
     REG32(PIT_TCTRL(HEARTBEAT_CH)) = PIT_TCTRL_TIE | PIT_TCTRL_TEN;
+
+    /* The PWM on J5-1: MOTC_CLK on, eTimer_0 channel 0, then the pad */
+    REG32(CGM_AC0_SC) = 0;
+    REG32(CGM_AC0_DC0) = CGM_DC_DE;
+    REG16(ETIMER_COMP1) = PWM_LOW_COUNTS - 1;
+    REG16(ETIMER_COMP2) = PWM_HIGH_COUNTS - 1;
+    REG16(ETIMER_LOAD) = 0;
+    REG16(ETIMER_CTRL2) = ETIMER_CTRL2_PWM;
+    REG32(MSCR(J5_1)) = MSCR_OBE | 1;
+    REG16(ETIMER_CTRL1) = ETIMER_CTRL1_PWM;
 
     /* One-shot conversions of the potentiometer, out of power down */
     REG32(ADC_NCMR0) = 1u << POT_CHANNEL;
