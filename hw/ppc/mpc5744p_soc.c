@@ -116,7 +116,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "memu",       0xFFF50000, 16 * KiB },
     { "crc_0",      0xFFF64000, 16 * KiB },
     { "dmamux_0",   0xFFF6C000, 16 * KiB },
-    { "wkpu",       0xFFF98000, 16 * KiB },
     /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "sipi_0",     0xFFFD0000, 16 * KiB },
@@ -293,6 +292,7 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
     object_initialize_child(obj, "mc_pcu", &s->pcu, TYPE_MPC5744P_PCU);
+    object_initialize_child(obj, "wkpu", &s->wkpu, TYPE_MPC5744P_WKPU);
     for (i = 0; i < MPC5744P_NUM_CMU; i++) {
         g_autofree char *name = g_strdup_printf("cmu_%d", i);
 
@@ -571,6 +571,20 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcu), 0, MPC5744P_PCU_BASE);
+
+    /*
+     * WKPU: on the chip its NMI goes through the FCCU to the core (7.14);
+     * here the critical and machine check requests go straight to the
+     * core's inputs. The core model has no NMI input: see Open items.
+     */
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->wkpu), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->wkpu), 0, MPC5744P_WKPU_BASE);
+    qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "critical", 0,
+        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_CINT));
+    qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "machine-check", 0,
+        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_MCK));
 
     /*
      * CMU_0-4 against IRCOSC, monitoring the clocks of Table 13-6:

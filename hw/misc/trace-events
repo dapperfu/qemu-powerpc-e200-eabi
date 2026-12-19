@@ -506,3 +506,7 @@ mpc5744p_pcu_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%03" PRIx
 mpc5744p_cmu_read(uint32_t n, uint64_t addr, uint64_t val) "CMU_%u addr 0x%02" PRIx64 " -> 0x%08" PRIx64
 mpc5744p_cmu_write(uint32_t n, uint64_t addr, uint64_t val) "CMU_%u addr 0x%02" PRIx64 " <- 0x%08" PRIx64
 mpc5744p_cmu_measure(uint32_t n, uint32_t fd) "CMU_%u FD 0x%x"
+
+# mpc5744p_wkpu.c (e200 fork)
+mpc5744p_wkpu_nmi(int level) "NMI edge, pad now %d"
+mpc5744p_wkpu_write(uint64_t addr, uint64_t val, unsigned size) "addr 0x%02" PRIx64 " <- 0x%" PRIx64 " size %u"

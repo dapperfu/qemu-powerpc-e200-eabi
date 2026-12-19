@@ -322,6 +322,9 @@ config MPC5744P_PCU
 config MPC5744P_CMU
     bool
 
+config MPC5744P_WKPU
+    bool
+
 config E200_TESTDEV
     bool
 

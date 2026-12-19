@@ -24,6 +24,7 @@
 #include "hw/misc/mpc5744p_pcu.h"
 #include "hw/misc/mpc5744p_rgm.h"
 #include "hw/misc/mpc5744p_sscm.h"
+#include "hw/misc/mpc5744p_wkpu.h"
 #include "hw/net/mpc5744p_flexcan.h"
 #include "hw/ssi/mpc57xx_dspi.h"
 #include "hw/timer/mpc5744p_flexpwm.h"
@@ -68,6 +69,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_CAN_STRIDE         0x4000
 #define MPC5744P_FLEXPWM1_BASE      0xFFC04000
 #define MPC5744P_PIT0_BASE          0xFFF84000
+#define MPC5744P_WKPU_BASE          0xFFF98000
 #define MPC5744P_PCU_BASE           0xFFFA0000
 #define MPC5744P_CMU0_BASE          0xFBFB0200
 #define MPC5744P_CMU_STRIDE         0x40
@@ -144,6 +146,7 @@ struct MPC5744PSoCState {
     MPC5744PMCMEState mc_me;
     MPC5744PRGMState rgm;
     MPC5744PPCUState pcu;
+    MPC5744PWKPUState wkpu;
     MPC5744PCMUState cmu[MPC5744P_NUM_CMU];
     MPC57xxSIUL2State siul2;
     MPC5744PSSCMState sscm;

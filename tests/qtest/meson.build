@@ -199,7 +199,7 @@ qtests_ppc = \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5744P') ?                                          \
     ['mpc5744p-cgm-test', 'mpc5744p-mc-me-test',
      'mpc5744p-rgm-test', 'mpc5744p-pcu-test',
-     'mpc5744p-cmu-test'] : []) +                                                               \
+     'mpc5744p-cmu-test', 'mpc5744p-wkpu-test'] : []) +                                                               \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
     ['devkit-mpc5748g-test'] : []) +                                                               \
   ['boot-order-test']
