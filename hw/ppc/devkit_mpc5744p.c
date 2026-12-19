@@ -125,6 +125,7 @@ typedef struct DevkitMPC5744PMachineState {
     bool built;
     CanBusState *canbus[MPC5744P_NUM_FLEXCAN];
     FlexRayBusState *flexraybus0;
+    int fccu_eout[2];       /* part drives of FCCU_F0, FCCU_F1 */
 } DevkitMPC5744PMachineState;
 
 DECLARE_INSTANCE_CHECKER(DevkitMPC5744PMachineState, DEVKIT_MPC5744P_MACHINE,
@@ -163,6 +164,19 @@ static int devkit_net(DevkitMPC5744PMachineState *dms, const char *name)
 
     assert(net >= 0);
     return net;
+}
+
+/*
+ * The FCCU's EOUT[n] on the dedicated pad FCCU_Fn, which has no SIUL2
+ * port: the FCCU drives the net itself, push-pull. Through J171 the SBC
+ * watches both pads.
+ */
+static void devkit_fccu_eout(void *opaque, int n, int level)
+{
+    DevkitMPC5744PMachineState *dms = opaque;
+    E200BoardDrive d = { .kind = E200_BOARD_DRIVE_STRONG, .value = !!level };
+
+    e200_board_part_drive(&dms->board, dms->fccu_eout[n], &d);
 }
 
 /* The net that @pad is on, or -1 */
@@ -339,6 +353,16 @@ static void devkit_mpc5744p_init(MachineState *machine)
                              OBJECT(dms->flexraybus0), &error_fatal);
     sysbus_realize(SYS_BUS_DEVICE(soc), &error_fatal);
     e200_board_wire_siul2(&dms->board, &dms->soc.siul2);
+    for (i = 0; i < 2; i++) {
+        g_autofree char *net = g_strdup_printf("FCCU_F%d", i);
+
+        dms->fccu_eout[i] = e200_board_add_part_drive(&dms->board,
+                                                      devkit_net(dms, net),
+                                                      "U_MCU FCCU");
+        qdev_connect_gpio_out_named(DEVICE(&dms->soc.fccu), "eout", i,
+                                    qemu_allocate_irq(devkit_fccu_eout,
+                                                      dms, i));
+    }
 
     for (i = 0; i < ARRAY_SIZE(devkit_adc1); i++) {
         g_autofree char *prop = g_strdup_printf("input[%d]",

@@ -672,6 +672,40 @@ static void test_faults(void)
     harness_free(h);
 }
 
+/* An FCCU NCF input as a FAULT target */
+static void test_fccu_ncf(void)
+{
+    Harness *h = harness_new("");
+    QTestState *qts = h->qts;
+    const uint32_t ncf_s0 = 0xFBF58080;
+    QDict *msg;
+
+    harness_ready(h, "");
+    g_assert_cmphex(qtest_readl(qts, ncf_s0), ==, 0);
+    /* EOUT is not enabled out of reset: the FCCU holds both pads low */
+    msg = harness_reply(h, "SAMPLE_RESULT", "\"type\":\"SAMPLE\","
+                        "\"id\":\"net:FCCU_F0\"");
+    g_assert_cmpstr(qdict_get_str(msg, "value"), ==, "low");
+    qobject_unref(msg);
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"FAULT\","
+                                "\"id\":\"fccu:ncf:14\","
+                                "\"fault\":\"stuck_high\""));
+    g_assert_cmphex(qtest_readl(qts, ncf_s0), ==, 1u << 14);
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"FAULT\","
+                                "\"id\":\"fccu:ncf:14\","
+                                "\"fault\":\"none\""));
+    /* The status stays until the firmware clears it */
+    g_assert_cmphex(qtest_readl(qts, ncf_s0), ==, 1u << 14);
+
+    harness_error(h, "\"type\":\"FAULT\",\"id\":\"fccu:ncf:14\","
+                  "\"fault\":\"open\"", "bad_value");
+    harness_error(h, "\"type\":\"FAULT\",\"id\":\"fccu:ncf:75\","
+                  "\"fault\":\"stuck_high\"", "unknown_signal");
+    harness_error(h, "\"type\":\"SAMPLE\",\"id\":\"fccu:ncf:3\"",
+                  "bad_request");
+    harness_free(h);
+}
+
 static void test_parts(void)
 {
     Harness *h = harness_new("");
@@ -1630,6 +1664,7 @@ int main(int argc, char **argv)
     qtest_add_func("/devkit-mpc5744p-sil/nets", test_nets);
     qtest_add_func("/devkit-mpc5744p-sil/contention", test_contention);
     qtest_add_func("/devkit-mpc5744p-sil/faults", test_faults);
+    qtest_add_func("/devkit-mpc5744p-sil/fccu-ncf", test_fccu_ncf);
     qtest_add_func("/devkit-mpc5744p-sil/parts", test_parts);
     qtest_add_func("/devkit-mpc5744p-sil/analog", test_analog);
     qtest_add_func("/devkit-mpc5744p-sil/wave", test_wave);

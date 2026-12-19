@@ -1127,12 +1127,25 @@ Exit: `ADC`, `TSENS`, `eTimer`, `eTimer_Freq_Measurement` and
 
 - [ ] FCCU (F, ch. 69/3): state machine (CONFIG, NORMAL, ALARM, FAULT),
       keys, fault injection, NCF status, error-out to the red LED path the
-      example uses.
-- [ ] MEMU (F, ch. 68), EIM (F, ch. 24): error reporting tables, ECC error
-      injection producing machine checks or MEMU records.
+      example uses. As built (`hw/misc/mpc5744p_fccu.c`): everything but
+      the red LED path, which is not checked against the `FCCU` example
+      yet; EOUT drives the FCCU_F0/F1 nets; NCF inputs are a SIL `FAULT`
+      target (`fccu:ncf:N`); the NMI is not wired and SWT_0 does not yet
+      reach NCF[14].
+- [x] MEMU (F, ch. 68), EIM (F, ch. 24): error reporting tables, ECC error
+      injection producing machine checks or MEMU records. As built
+      (`hw/misc/mpc5744p_memu.c`, `mpc5744p_eim.c`): MEMU records and
+      NCF[15-23]; EIM reports at channel enable, not on the access, since
+      RAM ECC is not modelled; no machine check.
 - [ ] C55FMC (F, ch. 32): program and erase interlocks, block locks, UTEST
       writes, ECC; the flash ROM device changes on program/erase.
-- [ ] STCU2 (R), CRC_0 (F, ch. 67), DCF records (ch. 9): defaults only.
+- [x] STCU2 (R), CRC_0 (F, ch. 67). As built: STCU2 self-test passes at
+      once (no faults for LBIST/MBIST to find), NCF[7-9]; CRC_0 all three
+      polynomials and options, bit-exact against the check values.
+- [ ] DCF records (ch. 9): defaults only.
+- [x] SMPU_0 (ch. 20), XBIC_0/1 (ch. 18), not in the first list: the SMPU
+      checks the core's accesses (an IOMMU in front of the system bus);
+      XBIC reports only EIR injection, to NCF[38] and NCF[59].
 
 Exit: `FCCU` and `FLASH_ECC_Error_Injection` run, including their exception
 handlers.
@@ -1612,6 +1625,20 @@ Still different from the board:
   the MIDR1 mask revision are to be read from the board (T3).
 
 ## Open items
+
+- **Safety modules (Q10).** No safety manual is in the references; these
+  come from MPC5744PRM and its Addendum alone. CRC-8 polynomial (an image
+  in the RM; 0x1D assumed, "CRC-8 VDA CAN"), SWAP_BYTEWISE meaning and the
+  POLYG reset of context 2. FCCU: EOUT high impedance (driven low), slow
+  switching, glitch filter, whether the alarm timer restarts or resumes
+  after FAULT, which NCFs NCFF may set, the NMI and its masking, which
+  resets reset the FCCU. MEMU: per-source overflow, whether a QEMU reset
+  is a power-on reset for the tables. EIM: injection is reported at
+  enable, address 0. STCU2: the RUNSW start bit (bit 0 assumed), the
+  reset after a shutdown test. SMPU: DSI/ISI (20.1.2) or machine check
+  (Table 15-27) for a refused core access; e200 does not deliver either
+  yet; EDR attributes from MEMTXATTRS_UNSPECIFIED. XBIC_0/1 NCF numbers
+  (38, 59) are a reading of Addendum Table 2-22, not stated there.
 
 - **IDs.** PVR, SVR and PIR reset values of the e200z4251n3 are not in
   MPC5744PRM; Table 7-2 gives only the SPR numbers. SIUL2_MIDR1/MIDR2 are in

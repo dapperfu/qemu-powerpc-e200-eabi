@@ -149,6 +149,13 @@ Signals
 ``led:D7-red``
   An LED, to SAMPLE and OBSERVE.
 
+``fccu:ncf:3``
+  A non-critical fault input of the MCU's FCCU, by number (``NCF[3]``),
+  to FAULT only, on a machine whose SoC has an FCCU (the MPC5744P). It
+  stands for the fault line of an on-chip module, so that a harness can
+  inject a fault the chip itself would detect (a lockstep mismatch, a
+  memory error, a clock monitor event) without making the module fail.
+
 Messages of the harness
 -----------------------
 
@@ -195,6 +202,16 @@ takes no room in that queue.
   outside), ``contention`` (an outside driver fighting the level the net
   has), ``analog_out_of_range`` with ``mv`` (a voltage beyond the
   supply), ``none``. ACK.
+
+  On an FCCU input (``fccu:ncf:N``) ``stuck_high`` asserts the fault line
+  and holds it, ``none`` lets it go; any other fault is ERROR
+  ``bad_value``. The FCCU sees what the module would show it: the NCF
+  status bit sets, and the reaction configured for that NCF follows
+  (alarm, fault, EOUT, reset). Letting the line go does not clear the
+  status; the firmware does that as on the chip. A held input stays
+  asserted over a reset that does not come from the harness, and RESET
+  and the end of a session let it go as they let go of the plant's
+  faults.
 
 ``CONTINUE``
   Lockstep: ``ref`` is the ``seq`` of the last SYNC; the machine runs to
