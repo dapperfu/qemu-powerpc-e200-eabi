@@ -204,6 +204,28 @@ static void mpc5744p_fccu_reset_req(void *opaque, int n, int level)
     }
 }
 
+/*
+ * NMIOUT (Addendum 3.7.5, Figure 3-6): the FCCU's own NMI or the WKPU's,
+ * which reaches the core through the FCCU, masked until software has
+ * requested a mode change after the reset. It drives p_nmi_b.
+ */
+enum {
+    MPC5744P_NMI_FCCU,
+    MPC5744P_NMI_WKPU,
+    MPC5744P_NMI_UNMASK,
+};
+
+static void mpc5744p_nmi_in(void *opaque, int n, int level)
+{
+    MPC5744PSoCState *s = opaque;
+
+    s->nmi_in[n] = level;
+    qemu_set_irq(qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_E200_NMI),
+                 (s->nmi_in[MPC5744P_NMI_FCCU] ||
+                  s->nmi_in[MPC5744P_NMI_WKPU]) &&
+                 s->nmi_in[MPC5744P_NMI_UNMASK]);
+}
+
 /* FCCU, XBIC_0/1; SMPU_0 is realized before the core */
 static bool mpc5744p_realize_safety(MPC5744PSoCState *s, Error **errp)
 {
@@ -224,7 +246,9 @@ static bool mpc5744p_realize_safety(MPC5744PSoCState *s, Error **errp)
                        mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_ALARM));
     sysbus_connect_irq(SYS_BUS_DEVICE(fccu), 1,
                        mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_CFG_TO));
-    /* IRQ 2, the NMI to the core, is not connected (Open items) */
+    sysbus_connect_irq(SYS_BUS_DEVICE(fccu), MPC5744P_FCCU_IRQ_NMI,
+                       qemu_allocate_irq(mpc5744p_nmi_in, s,
+                                         MPC5744P_NMI_FCCU));
     for (i = 0; i < 2; i++) {
         qdev_connect_gpio_out_named(fccu, "reset-req", i,
             qemu_allocate_irq(mpc5744p_fccu_reset_req, s, i));
@@ -995,18 +1019,22 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     }
 
     /*
-     * WKPU: on the chip its NMI goes through the FCCU to the core (7.14);
-     * here the critical and machine check requests go straight to the
-     * core's inputs. The core model has no NMI input: see Open items.
+     * WKPU: its NMI goes through the FCCU to p_nmi_b (Addendum 3.7.5);
+     * the critical and machine check requests go to p_critint_b and
+     * p_mcp_b (72.5.1)
      */
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->wkpu), errp)) {
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->wkpu), 0, MPC5744P_WKPU_BASE);
+    qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "nmi", 0,
+        qemu_allocate_irq(mpc5744p_nmi_in, s, MPC5744P_NMI_WKPU));
+    qdev_connect_gpio_out_named(DEVICE(&s->mc_me), "mode-requested", 0,
+        qemu_allocate_irq(mpc5744p_nmi_in, s, MPC5744P_NMI_UNMASK));
     qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "critical", 0,
         qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_CINT));
     qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "machine-check", 0,
-        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_MCK));
+        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_E200_MCP));
 
     /*
      * CMU_0-4 against IRCOSC, monitoring the clocks of Table 13-6:

@@ -76,7 +76,7 @@ DEVKIT_LDFLAGS := $(BOOKE_CFLAGS) -fuse-ld=lld -nostdlib -static \
 DEVKIT_VLE_LDFLAGS := $(VLE_CFLAGS) -fuse-ld=lld -nostdlib -static \
                       -T $(SRC_DIR)devkit.ld
 DEVKIT_OBJS := devkit_crt0.o devkit_lib.o
-DEVKIT_IMAGES := devkit_boot devkit_irq devkit_smpu
+DEVKIT_IMAGES := devkit_boot devkit_irq devkit_smpu devkit_nmi
 # Run by sil_harness.py, not on their own
 SIL_IMAGES := devkit_sil
 DEVKIT_CPUS := e200z446n3 e200z760n3

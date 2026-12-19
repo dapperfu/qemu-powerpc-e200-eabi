@@ -258,6 +258,9 @@ struct MPC5744PSoCState {
     MPC5744PSMPUState smpu;
     MPC5744PXBICState xbic[MPC5744P_NUM_XBIC];
     E200TestDevState testdev;
+
+    /* NMIOUT of the FCCU (Addendum Figure 3-6), by MPC5744P_NMI_* */
+    bool nmi_in[3];
 };
 
 #endif

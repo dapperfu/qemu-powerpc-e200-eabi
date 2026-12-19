@@ -146,7 +146,7 @@ static inline void irq_disable(void)
  */
 enum {
     EXC_CRITICAL = 0,   /* fatal: CSRR0/1 */
-    EXC_MCHECK = 1,     /* fatal: MCSRR0/1 */
+    EXC_MCHECK = 1,     /* MCSRR0/1, through SRR0/1 */
     EXC_DSI = 2,
     EXC_ISI = 3,
     EXC_EXTERNAL = 4,   /* the INTC, through __intc_vectors */
