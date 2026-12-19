@@ -313,6 +313,9 @@ config MPC5744P_SMPU
 config MPC5744P_XBIC
     bool
 
+config MPC5744P_MEMU
+    bool
+
 config MPC5744P_CRC
     bool
 
