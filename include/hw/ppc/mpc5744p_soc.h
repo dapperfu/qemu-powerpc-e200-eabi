@@ -56,7 +56,11 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_FLEXPWM0_BASE      0xFBC00000
 #define MPC5744P_INTC_BASE          0xFC040000
 #define MPC5744P_SWT0_BASE          0xFC050000
+#define MPC5744P_ADC0_BASE          0xFBE00000
 #define MPC5744P_ADC1_BASE          0xFFE04000
+#define MPC5744P_ADC2_BASE          0xFBE08000
+#define MPC5744P_ADC3_BASE          0xFFE0C000
+#define MPC5744P_NUM_ADC            4
 #define MPC5744P_DSPI0_BASE         0xFFE70000
 #define MPC5744P_DSPI1_BASE         0xFFE74000
 #define MPC5744P_DSPI2_BASE         0xFBE70000
@@ -90,6 +94,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_IRQ_DSPI_STRIDE    9
 #define MPC5744P_IRQ_LINFLEXD0      376
 #define MPC5744P_IRQ_LINFLEXD_STRIDE 4
+/*
+ * ADC_n: EOC, ER, WD at 496 + 4n + 0/1/2. ADC_1 EOC = 500 is checked; the
+ * rest follows the stride and is not checked against the RM's table here.
+ */
+#define MPC5744P_IRQ_ADC0_EOC        496
+#define MPC5744P_IRQ_ADC_STRIDE      4
 #define MPC5744P_IRQ_ADC1_EOC        500
 #define MPC5744P_IRQ_CAN0           520
 #define MPC5744P_IRQ_CAN_STRIDE     13
@@ -128,7 +138,7 @@ struct MPC5744PSoCState {
     MPC5744PSTMState stm;
     MPC5744PFlexCANState flexcan[MPC5744P_NUM_FLEXCAN];
     MPC57xxDSPIState dspi[MPC5744P_NUM_DSPI];
-    MPC5744PADCState adc1;
+    MPC5744PADCState adc[MPC5744P_NUM_ADC];
     MPC5744PFlexPWMState flexpwm[MPC5744P_NUM_FLEXPWM];
     MPC5744PCGMState cgm;
     MPC57xxSIUL2State siul2;

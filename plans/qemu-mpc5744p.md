@@ -1105,7 +1105,7 @@ Exit: `LINFlexD_UART`, `LINFlexD_LIN_Master`/`Slave` (two instances),
 
 ### Q9: Analog, motor control, timers
 
-- [ ] ADC_0-3 (F, ch. 35-36): normal/injected chains, CDR with VALID
+- [x] ADC_0-3 (F, ch. 35-36): normal/injected chains, CDR with VALID
       clear-on-read (36.4.19), ISR/IMR, thresholds; input voltages as QOM
       properties (the DEVKIT potentiometer, Vbg).
 - [ ] TSENS (ch. 37): temperature property to ADC channel values through
@@ -1592,9 +1592,15 @@ Still different from the board:
   flags, the ADC_EOC interrupt, calibration that passes at once); the
   `ADC_MPC5744P` example shows the potentiometer on the LED. The length of
   a conversion (INPSAMP + 60 cycles) is an estimate to check on the board.
-  CTU and external triggers, DMA, the watchdog thresholds and the self
-  test are not modelled, and ADC_0, ADC_2 and ADC_3 are still
-  unimplemented slots (Q9).
+  Since 2026-12-19: ADC_0-3 all exist (EOC, ER, WD on INTC 496 + 4n + 0-2;
+  only ADC_1 EOC = 500 is checked against the RM), with external and
+  injected triggers (GPIO "trigger", "jtrigger"), CTU triggers (GPIO
+  "ctu-trigger"[16]; no CTU model drives them yet), DMA requests (GPIO
+  "dma-req", "dma-ack"; no eDMA yet), presampling and the 16 analog
+  watchdogs with ADC_WD. The self test passes like the calibration and
+  ADC_ER is never raised. To check against the RM: CWSELR field order,
+  PSCR[PREVAL0] encoding, MCR[EDGE] polarity, the vector numbers. TSENS
+  is still open.
 - **Clocks.** The 40 MHz XOSC, PLLDIG, MC_CGM and MC_ME are not modelled
   (Q6); the mode transition loops end because `MC_ME_GS` reads 0.
 - **MSCR reset value** (0x00840000, from the register figure of 16.2.11) and

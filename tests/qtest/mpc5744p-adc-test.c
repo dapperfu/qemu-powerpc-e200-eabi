@@ -31,6 +31,26 @@
 #define JCMR0       (ADC1 + 0x0B4)
 #define CDR(n)      (ADC1 + 0x100 + 4 * (n))
 #define CALBISTREG  (ADC1 + 0x3A0)
+#define WTISR       (ADC1 + 0x030)
+#define WTIMR       (ADC1 + 0x034)
+#define DMAE        (ADC1 + 0x040)
+#define DMAR0       (ADC1 + 0x044)
+#define THRHLR(n)   (ADC1 + ((n) < 4 ? 0x060 + 4 * (n) : 0x280 + 4 * ((n) - 4)))
+#define PSCR        (ADC1 + 0x080)
+#define PSR0        (ADC1 + 0x084)
+#define CWSELR(n)   (ADC1 + 0x2B0 + 4 * (n))
+#define CWENR0      (ADC1 + 0x2E0)
+#define AWORR0      (ADC1 + 0x2F0)
+#define MCR_TRGEN   0x08000000
+#define MCR_EDGE    0x04000000
+#define MCR_JTRGEN  0x00400000
+#define MCR_JEDGE   0x00200000
+#define MCR_CTUEN   0x00020000
+#define MSR_CTUSTART 0x00010000
+#define ISR_EOCTU   0x10
+#define CDR_CTU     0x00020000
+#define IRQ_EOC     0
+#define IRQ_WD      2
 
 #define MCR_OWREN   0x80000000
 #define MCR_WLSIDE  0x40000000
@@ -347,6 +367,199 @@ static void test_calibration(void)
     qtest_quit(qts);
 }
 
+static void set_trigger(QTestState *qts, const char *name, int n, int level)
+{
+    qtest_set_irq_in(qts, "/machine/soc/adc_1", name, n, level);
+}
+
+/* Normal results of channels 0-3 */
+static void convert_0_3(QTestState *qts)
+{
+    qtest_writel(qts, NCMR0, 0x000F);
+    qtest_writel(qts, MCR, MCR_ON | MCR_NSTART);
+    qtest_clock_step(qts, 4 * CONV_NS);
+}
+
+/* 36.5.3: four channels through two threshold registers */
+static void test_watchdog(void)
+{
+    QTestState *qts = adc_start();
+
+    set_input(qts, 0, 100);         /* below THRL of watchdog 5 */
+    set_input(qts, 1, 2000);        /* inside */
+    set_input(qts, 2, 4000);        /* above THRH of watchdog 5 */
+    set_input(qts, 3, 4000);        /* not enabled */
+    qtest_writel(qts, MCR, MCR_ON);
+    qtest_writel(qts, THRHLR(5), (3000 << 16) | 1000);
+    g_assert_cmphex(qtest_readl(qts, THRHLR(15)), ==, 0x0FFF0000);
+    qtest_writel(qts, CWSELR(0), 0x0555);   /* channels 0-2: watchdog 5 */
+    qtest_writel(qts, CWENR0, 0x0007);
+    qtest_writel(qts, WTIMR, 1 << (2 * 5 + 1));     /* WDG5H only */
+
+    convert_0_3(qts);
+    g_assert_cmphex(qtest_readl(qts, WTISR), ==,
+                    (1 << (2 * 5)) | (1 << (2 * 5 + 1)));
+    g_assert_cmphex(qtest_readl(qts, AWORR0), ==, 0x0005);
+    g_assert_true(qtest_get_irq(qts, IRQ_WD));
+
+    /* Write 1 to clear */
+    qtest_writel(qts, WTISR, 1 << (2 * 5 + 1));
+    qtest_writel(qts, AWORR0, 0x0005);
+    g_assert_cmphex(qtest_readl(qts, WTISR), ==, 1 << (2 * 5));
+    g_assert_cmphex(qtest_readl(qts, AWORR0), ==, 0);
+    g_assert_false(qtest_get_irq(qts, IRQ_WD));
+
+    /* With no register access, the timer still raises ADC_WD */
+    set_input(qts, 2, 3500);
+    qtest_writel(qts, MCR, MCR_ON | MCR_NSTART);
+    g_assert_false(qtest_get_irq(qts, IRQ_WD));
+    qtest_clock_step(qts, 4 * CONV_NS);
+    g_assert_true(qtest_get_irq(qts, IRQ_WD));
+    qtest_quit(qts);
+}
+
+/* 36.5.2: presampled channels convert the presampling voltage */
+static void test_presampling(void)
+{
+    QTestState *qts = adc_start();
+
+    set_input(qts, 0, 1234);
+    set_input(qts, 1, 1234);
+    qtest_writel(qts, MCR, MCR_ON);
+    qtest_writel(qts, PSR0, 0x0001);
+    /* Presampling without PRECONV: the input converts */
+    qtest_writel(qts, PSCR, 2 << 1);
+    convert_0_3(qts);
+    g_assert_cmphex(qtest_readl(qts, CDR(0)) & 0xFFF, ==, 1234);
+    qtest_writel(qts, PSCR, (2 << 1) | 1);
+    convert_0_3(qts);
+    g_assert_cmphex(qtest_readl(qts, CDR(0)) & 0xFFF, ==, 4095);
+    g_assert_cmphex(qtest_readl(qts, CDR(1)) & 0xFFF, ==, 1234);
+    qtest_writel(qts, PSCR, (1 << 1) | 1);
+    convert_0_3(qts);
+    g_assert_cmphex(qtest_readl(qts, CDR(0)) & 0xFFF, ==, 2048);
+    qtest_quit(qts);
+}
+
+/* 36.5.1.2: external triggers, on the edge MCR asks for */
+static void test_external_trigger(void)
+{
+    QTestState *qts = adc_start();
+
+    set_input(qts, 3, 777);
+    qtest_writel(qts, MCR, MCR_ON);
+    qtest_writel(qts, NCMR0, 0x0008);
+    qtest_writel(qts, JCMR0, 0x0010);
+
+    /* Without TRGEN an edge does nothing */
+    set_trigger(qts, "trigger", 0, 1);
+    set_trigger(qts, "trigger", 0, 0);
+    qtest_clock_step(qts, 2 * CONV_NS);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, 0);
+
+    /* Rising edge selected: the falling one does nothing */
+    qtest_writel(qts, MCR, MCR_ON | MCR_TRGEN | MCR_EDGE);
+    set_trigger(qts, "trigger", 0, 1);
+    g_assert_cmphex(qtest_readl(qts, MSR) & MSR_NSTART, ==, MSR_NSTART);
+    qtest_clock_step(qts, 2 * CONV_NS);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, ISR_EOC | ISR_ECH);
+    g_assert_cmphex(qtest_readl(qts, CDR(3)), ==, CDR_VALID | 777);
+    qtest_writel(qts, ISR, 0x1F);
+    set_trigger(qts, "trigger", 0, 0);
+    qtest_clock_step(qts, 2 * CONV_NS);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, 0);
+
+    /* Injected, on the falling edge */
+    qtest_writel(qts, MCR, MCR_ON | MCR_JTRGEN);
+    set_trigger(qts, "jtrigger", 0, 1);
+    qtest_clock_step(qts, 2 * CONV_NS);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, 0);
+    set_trigger(qts, "jtrigger", 0, 0);
+    qtest_clock_step(qts, 2 * CONV_NS);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, ISR_JEOC | ISR_JECH);
+    g_assert_cmphex(qtest_readl(qts, CDR(4)) & CDR_INJECTED, ==,
+                    CDR_INJECTED);
+    qtest_quit(qts);
+}
+
+/* 36.5.1.3: a CTU trigger converts one channel ahead of the chain */
+static void test_ctu_trigger(void)
+{
+    QTestState *qts = adc_start();
+
+    set_input(qts, 9, 1500);
+    qtest_writel(qts, MCR, MCR_ON);
+    qtest_writel(qts, IMR, ISR_EOCTU);
+    qtest_writel(qts, CIMR0, 1 << 9);
+
+    set_trigger(qts, "ctu-trigger", 9, 1);  /* CTUEN clear: ignored */
+    set_trigger(qts, "ctu-trigger", 9, 0);
+    qtest_writel(qts, MCR, MCR_ON | MCR_CTUEN);
+    set_trigger(qts, "ctu-trigger", 9, 1);
+    g_assert_cmphex(qtest_readl(qts, MSR) & MSR_CTUSTART, ==, MSR_CTUSTART);
+    g_assert_false(qtest_get_irq(qts, IRQ_EOC));
+    qtest_clock_step(qts, CONV_NS);
+    g_assert_true(qtest_get_irq(qts, IRQ_EOC));
+    g_assert_cmphex(qtest_readl(qts, MSR) & MSR_CTUSTART, ==, 0);
+    g_assert_cmphex(qtest_readl(qts, ISR), ==, ISR_EOCTU);
+    g_assert_cmphex(qtest_readl(qts, CDR(9)), ==, CDR_VALID | CDR_CTU | 1500);
+    qtest_quit(qts);
+}
+
+/* 36.5.4: the DMA request, cleared by the CDR read or the acknowledge */
+static void test_dma(void)
+{
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/adc_1", "dma-req");
+    set_input(qts, 2, 42);
+    qtest_writel(qts, MCR, MCR_ON);
+    qtest_writel(qts, DMAR0, 0x0004);
+    qtest_writel(qts, DMAE, 0x3);           /* DMAEN, DCLR */
+
+    convert_0_3(qts);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_readl(qts, CDR(1));               /* not the channel: stays */
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, CDR(2)) & 0xFFF, ==, 42);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* DCLR = 0: the read leaves it, the DMA acknowledge takes it */
+    qtest_writel(qts, DMAE, 0x1);
+    convert_0_3(qts);
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_readl(qts, CDR(2));
+    g_assert_true(qtest_get_irq(qts, 0));
+    qtest_set_irq_in(qts, "/machine/soc/adc_1", "dma-ack", 0, 1);
+    g_assert_false(qtest_get_irq(qts, 0));
+    qtest_quit(qts);
+}
+
+/* ADC_0, ADC_2 and ADC_3 are there and convert */
+static void test_instances(void)
+{
+    static const uint32_t base[] = { 0xFBE00000, 0xFBE08000, 0xFFE0C000 };
+    static const char *path[] = {
+        "/machine/soc/adc_0", "/machine/soc/adc_2", "/machine/soc/adc_3",
+    };
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        qtest_qmp_assert_success(qts, "{'execute': 'qom-set', 'arguments': "
+                                 "{'path': %s, 'property': 'input[1]', "
+                                 "'value': %d}}", path[i], 100 + i);
+        g_assert_cmphex(qtest_readl(qts, base[i]), ==, 0x00000101);
+        qtest_writel(qts, base[i] + 0x0A4, 0x0002);
+        qtest_writel(qts, base[i], MCR_ON);
+        qtest_writel(qts, base[i], MCR_ON | MCR_NSTART);
+        qtest_clock_step(qts, CONV_NS);
+        g_assert_cmphex(qtest_readl(qts, base[i] + 0x104), ==,
+                        CDR_VALID | (100 + i));
+    }
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -358,5 +571,11 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-adc/abort", test_abort);
     qtest_add_func("/mpc5744p-adc/interrupts", test_interrupts);
     qtest_add_func("/mpc5744p-adc/calibration", test_calibration);
+    qtest_add_func("/mpc5744p-adc/watchdog", test_watchdog);
+    qtest_add_func("/mpc5744p-adc/presampling", test_presampling);
+    qtest_add_func("/mpc5744p-adc/external-trigger", test_external_trigger);
+    qtest_add_func("/mpc5744p-adc/ctu-trigger", test_ctu_trigger);
+    qtest_add_func("/mpc5744p-adc/dma", test_dma);
+    qtest_add_func("/mpc5744p-adc/instances", test_instances);
     return g_test_run();
 }

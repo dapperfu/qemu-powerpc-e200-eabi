@@ -88,8 +88,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "etimer_0",   0xFBC20000, 16 * KiB },
     { "etimer_2",   0xFBC28000, 16 * KiB },
     { "sgen_0",     0xFBC40000, 16 * KiB },
-    { "adc_0",      0xFBE00000, 16 * KiB },
-    { "adc_2",      0xFBE08000, 16 * KiB },
     { "srx_1",      0xFBE5C000, 16 * KiB },
     { "fccu",       0xFBF58000, 16 * KiB },
     { "dmamux_1",   0xFBF6C000, 16 * KiB },
@@ -109,7 +107,6 @@ static const MPC5744PSlot mpc5744p_unimplemented[] = {
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
     { "ctu_1",      0xFFC14000, 16 * KiB },
     { "etimer_1",   0xFFC24000, 16 * KiB },
-    { "adc_3",      0xFFE0C000, 16 * KiB },
     { "flexray_0",  0xFFE50000, 16 * KiB },
     { "srx_0",      0xFFE5C000, 16 * KiB },
     { "stcu2",      0xFFF44000, 16 * KiB },
@@ -285,7 +282,11 @@ static void mpc5744p_soc_init(Object *obj)
         object_initialize_child(obj, name, &s->flexcan[i],
                                 TYPE_MPC5744P_FLEXCAN);
     }
-    object_initialize_child(obj, "adc_1", &s->adc1, TYPE_MPC5744P_ADC);
+    for (i = 0; i < MPC5744P_NUM_ADC; i++) {
+        g_autofree char *name = g_strdup_printf("adc_%d", i);
+
+        object_initialize_child(obj, name, &s->adc[i], TYPE_MPC5744P_ADC);
+    }
     for (i = 0; i < MPC5744P_NUM_FLEXPWM; i++) {
         g_autofree char *name = g_strdup_printf("flexpwm_%d", i);
 
@@ -569,12 +570,24 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         }
     }
 
-    if (!sysbus_realize(SYS_BUS_DEVICE(&s->adc1), errp)) {
-        return;
+    for (i = 0; i < MPC5744P_NUM_ADC; i++) {
+        static const hwaddr base[MPC5744P_NUM_ADC] = {
+            MPC5744P_ADC0_BASE, MPC5744P_ADC1_BASE,
+            MPC5744P_ADC2_BASE, MPC5744P_ADC3_BASE,
+        };
+        SysBusDevice *adc = SYS_BUS_DEVICE(&s->adc[i]);
+        int j;
+
+        if (!sysbus_realize(adc, errp)) {
+            return;
+        }
+        sysbus_mmio_map(adc, 0, base[i]);
+        /* EOC, ER and WD */
+        for (j = 0; j < 3; j++) {
+            sysbus_connect_irq(adc, j, mpc5744p_intc_in(s,
+                MPC5744P_IRQ_ADC0_EOC + i * MPC5744P_IRQ_ADC_STRIDE + j));
+        }
     }
-    sysbus_mmio_map(SYS_BUS_DEVICE(&s->adc1), 0, MPC5744P_ADC1_BASE);
-    sysbus_connect_irq(SYS_BUS_DEVICE(&s->adc1), 0,
-                       mpc5744p_intc_in(s, MPC5744P_IRQ_ADC1_EOC));
 
     /* FlexPWM: RF, COF and CAF of each submodule, FFLAG, REF (Table 7-16) */
     for (i = 0; i < MPC5744P_NUM_FLEXPWM; i++) {

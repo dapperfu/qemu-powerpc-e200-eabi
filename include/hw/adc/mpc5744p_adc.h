@@ -26,6 +26,9 @@ struct MPC5744PADCState {
 
     MemoryRegion mmio;
     qemu_irq irq;                   /* ADC_EOC */
+    qemu_irq irq_er;                /* ADC_ER */
+    qemu_irq irq_wd;                /* ADC_WD */
+    qemu_irq dma_req;               /* GPIO out "dma-req" */
     QEMUTimer timer;
 
     /* Property: the bus clock, which MCR[ADCLKSEL] halves or not */
@@ -47,6 +50,16 @@ struct MPC5744PADCState {
     /* When the conversion under way ends, in virtual time */
     int64_t conv_end;
     bool calibrated;
+    /* A CTU-triggered conversion: pending, its channel, when it ends */
+    bool ctu_active;
+    uint8_t ctu_ch;
+    int64_t ctu_end;
+    /* Levels of the GPIO trigger inputs, for edge detection */
+    bool trig_level;
+    bool jtrig_level;
+    /* The channel whose result the DMA request is for */
+    uint8_t dma_ch;
+    bool dma_pending;
 };
 
 #endif

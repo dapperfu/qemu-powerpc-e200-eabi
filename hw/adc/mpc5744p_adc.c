@@ -27,10 +27,34 @@
  * date when they are accessed, and a timer runs only while an interrupt
  * is awaited.
  *
- * Not modelled: external and CTU triggers, DMA, presampling, the analog
- * watchdogs, the self test, CTR1 and the ADC_ER and ADC_WD interrupts.
- * Their registers keep what is written to them. Every channel 0-15
- * converts, whatever the instance has bonded out.
+ *   - external triggers (36.5.1.2): with MCR[TRGEN] an edge of the GPIO
+ *     input "trigger" starts the normal chain, with MCR[JTRGEN] an edge of
+ *     "jtrigger" the injected chain; MCR[EDGE]/[JEDGE] = 1 selects the
+ *     rising edge, 0 the falling one;
+ *   - CTU triggers (36.5.1.3): with MCR[CTUEN] a rising edge of GPIO input
+ *     "ctu-trigger" n converts channel n once, ahead of the chains (which
+ *     wait one conversion time), with CDR[RESULT] = 2, ISR[EOCTU] and
+ *     MSR[CTUSTART] while it runs. The CTU itself is not modelled;
+ *   - DMA (36.5.4): DMAE[DMAEN] and DMAR0 make a conversion of a selected
+ *     channel raise GPIO output "dma-req". With DMAE[DCLR] = 1 the read of
+ *     that channel's CDR clears it, otherwise the DMA controller's
+ *     acknowledge, the GPIO input "dma-ack" (eDMA is not modelled);
+ *   - presampling (36.5.2): with PSCR[PRECONV] = 1 a channel set in PSR0
+ *     converts the presampling voltage that PSCR[PREVAL0] selects instead
+ *     of its input: 0 = VREFL (0), 1 = VREFH / 2 (2048), 2 = VREFH
+ *     (4095), 3 = VREFL. Without PRECONV, presampling only precharges and
+ *     the result is the input's;
+ *   - the 16 analog watchdogs (36.5.3): CWENR0 enables a channel, CWSELR0/1
+ *     (4 bits a channel, channel 0 in bits 3:0) pick its threshold
+ *     register THRHLR0-15 (THRH bits 27:16, THRL bits 11:0). A result
+ *     above THRH sets WTISR[WDGxH] (bit 2x + 1), below THRL WTISR[WDGxL]
+ *     (bit 2x), and the channel's AWORR0 bit; WTISR & WTIMR is ADC_WD;
+ *   - self test and ADC_ER: the self-test registers keep what is written
+ *     and the self test, like the calibration, passes: STSR1-4 stay 0 and
+ *     ADC_ER is never raised. CTR1 (channels 32-95) has no channels here.
+ * Not checked against the RM in this tree: the CWSELR field order, the
+ * PREVAL0 encoding and the EDGE polarity above.
+ * Every channel 0-15 converts, whatever the instance has bonded out.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -56,6 +80,17 @@
 #define A_CEOCFR0       0x014
 #define A_IMR           0x020
 #define A_CIMR0         0x024
+#define A_WTISR         0x030
+#define A_WTIMR         0x034
+#define A_DMAE          0x040
+#define A_DMAR0         0x044
+#define A_THRHLR0       0x060
+#define A_PSCR          0x080
+#define A_PSR0          0x084
+#define A_THRHLR4       0x280
+#define A_CWSELR0       0x2b0
+#define A_CWENR0        0x2e0
+#define A_AWORR0        0x2f0
 #define A_CTR0          0x094
 #define A_NCMR0         0x0a4
 #define A_JCMR0         0x0b4
@@ -91,6 +126,7 @@
 #define MSR_CALIBRTD    0x80000000
 #define MSR_NSTART      0x01000000
 #define MSR_JSTART      0x00100000
+#define MSR_CTUSTART    0x00010000
 #define MSR_CHADDR_SHIFT 9
 #define MSR_ACKO        0x00000020
 #define MSR_IDLE        0
@@ -117,6 +153,14 @@
 #define CDR_CDATA       0x00000fff
 #define RESULT_NORMAL   0
 #define RESULT_INJECTED 1
+#define RESULT_CTU      2
+
+#define DMAE_DMAEN      0x1
+#define DMAE_DCLR       0x2
+#define PSCR_PRECONV    0x1
+#define PSCR_PREVAL0(v) (((v) >> 1) & 3)
+#define THRH(v)         (((v) >> 16) & 0xfff)
+#define THRL(v)         ((v) & 0xfff)
 
 #define CALBISTREG_C_T_BUSY     0x00008000
 #define CALBISTREG_TEST_FAIL    0x00000008
@@ -198,19 +242,62 @@ static void adc_start_injected(MPC5744PADCState *s)
     s->j_ch = ctz32(mask);
 }
 
+/* What a conversion of channel ch gives now */
+static uint16_t adc_sample(MPC5744PADCState *s, unsigned ch)
+{
+    static const uint16_t preval[4] = { 0, 2048, 4095, 0 };
+
+    if ((REG(s, A_PSCR) & PSCR_PRECONV) && (REG(s, A_PSR0) & BIT(ch))) {
+        return preval[PSCR_PREVAL0(REG(s, A_PSCR))];
+    }
+    return s->input[ch] & CDR_CDATA;
+}
+
+static uint32_t adc_thrhlr(MPC5744PADCState *s, unsigned wd)
+{
+    return wd < 4 ? REG(s, A_THRHLR0 + 4 * wd)
+                  : REG(s, A_THRHLR4 + 4 * (wd - 4));
+}
+
+/* 36.5.3: compare a result with the channel's watchdog */
+static void adc_watchdog(MPC5744PADCState *s, unsigned ch, uint16_t data)
+{
+    unsigned wd;
+    uint32_t thr;
+
+    if (!(REG(s, A_CWENR0) & BIT(ch))) {
+        return;
+    }
+    wd = (REG(s, A_CWSELR0 + 4 * (ch / 8)) >> (4 * (ch % 8))) & 0xf;
+    thr = adc_thrhlr(s, wd);
+    if (data > THRH(thr)) {
+        REG(s, A_WTISR) |= BIT(2 * wd + 1);
+        REG(s, A_AWORR0) |= BIT(ch);
+    } else if (data < THRL(thr)) {
+        REG(s, A_WTISR) |= BIT(2 * wd);
+        REG(s, A_AWORR0) |= BIT(ch);
+    }
+}
+
 static void adc_store(MPC5744PADCState *s, unsigned ch, unsigned result)
 {
     uint32_t old = s->cdr[ch];
     uint32_t val = old & ~CDR_OVERW;
+    uint16_t data = adc_sample(s, ch);
 
     if (!(old & CDR_VALID) || (REG(s, A_MCR) & MCR_OWREN)) {
-        val = (result << CDR_RESULT_SHIFT) | (s->input[ch] & CDR_CDATA);
+        val = (result << CDR_RESULT_SHIFT) | data;
     }
     if (old & CDR_VALID) {
         val |= CDR_OVERW;
     }
     s->cdr[ch] = val | CDR_VALID;
     REG(s, A_CEOCFR0) |= BIT(ch);
+    adc_watchdog(s, ch, data);
+    if ((REG(s, A_DMAE) & DMAE_DMAEN) && (REG(s, A_DMAR0) & BIT(ch))) {
+        s->dma_pending = true;
+        s->dma_ch = ch;
+    }
 }
 
 /*
@@ -277,10 +364,20 @@ static void adc_run(MPC5744PADCState *s)
             s->conv_end += (chains - 2) * chain_ns;
         }
     }
+    if (s->ctu_active && s->ctu_end <= MIN(now, s->conv_end)) {
+        adc_store(s, s->ctu_ch, RESULT_CTU);
+        REG(s, A_ISR) |= ISR_EOCTU;
+        s->ctu_active = false;
+    }
     while (adc_busy(s) && s->conv_end <= now) {
         if (adc_next(s, true)) {
             s->conv_end += conv_ns;
         }
+    }
+    if (s->ctu_active && s->ctu_end <= now) {
+        adc_store(s, s->ctu_ch, RESULT_CTU);
+        REG(s, A_ISR) |= ISR_EOCTU;
+        s->ctu_active = false;
     }
 }
 
@@ -294,9 +391,34 @@ static void adc_update(MPC5744PADCState *s)
                   ((REG(s, A_IMR) & (ISR_EOC | ISR_JEOC)) &&
                    REG(s, A_CIMR0));
 
+    bool ctu_wanted = REG(s, A_IMR) & ISR_EOCTU;
+    bool wd = REG(s, A_WTISR) & REG(s, A_WTIMR);
+    int64_t next = INT64_MAX;
+
+    level |= (pending & ISR_EOCTU) && channel;
     qemu_set_irq(s->irq, level);
-    if (!level && wanted && adc_busy(s)) {
-        timer_mod(&s->timer, s->conv_end);
+    qemu_set_irq(s->irq_wd, wd);
+    qemu_set_irq(s->irq_er, 0);     /* the self test passes */
+    qemu_set_irq(s->dma_req, s->dma_pending);
+
+    /*
+     * Run a timer while something that a conversion ends could raise is
+     * awaited: an interrupt, a DMA request or a watchdog.
+     */
+    wanted = ((wanted || ctu_wanted) && !level) ||
+             (REG(s, A_WTIMR) && REG(s, A_CWENR0) && !wd) ||
+             ((REG(s, A_DMAE) & DMAE_DMAEN) && REG(s, A_DMAR0) &&
+              !s->dma_pending);
+    if (wanted) {
+        if (adc_busy(s)) {
+            next = s->conv_end;
+        }
+        if (s->ctu_active) {
+            next = MIN(next, s->ctu_end);
+        }
+    }
+    if (next != INT64_MAX) {
+        timer_mod(&s->timer, next);
     } else {
         timer_del(&s->timer);
     }
@@ -387,6 +509,9 @@ static uint32_t adc_read_msr(MPC5744PADCState *s)
     if (s->j_active) {
         val |= MSR_JSTART;
     }
+    if (s->ctu_active) {
+        val |= MSR_CTUSTART;
+    }
     if (mcr & MCR_PWDN) {
         val |= MSR_POWER_DOWN;
     } else if (adc_busy(s)) {
@@ -417,6 +542,10 @@ static uint64_t adc_read(void *opaque, hwaddr addr, unsigned size)
         val = (s->cdr[ch] & ~CDR_CDATA) | cdata;
         /* 36.4.19: reading the data takes VALID away */
         s->cdr[ch] &= ~CDR_VALID;
+        if (s->dma_pending && s->dma_ch == ch &&
+            (REG(s, A_DMAE) & DMAE_DCLR)) {
+            s->dma_pending = false;
+        }
     } else if (reg == A_MSR) {
         val = adc_read_msr(s);
     } else if (reg < A_END) {
@@ -458,6 +587,21 @@ static void adc_write(void *opaque, hwaddr addr, uint64_t val64,
         break;
     case A_IMR:
         REG(s, reg) = merged & ISR_MASK;
+        break;
+    case A_WTISR:
+    case A_AWORR0:
+        REG(s, reg) &= ~val;        /* write 1 to clear */
+        break;
+    case A_CWENR0:
+    case A_DMAR0:
+    case A_PSR0:
+        REG(s, reg) = merged & CHANNEL_MASK;
+        break;
+    case A_DMAE:
+        REG(s, reg) = merged & (DMAE_DMAEN | DMAE_DCLR);
+        if (!(merged & DMAE_DMAEN)) {
+            s->dma_pending = false;
+        }
         break;
     case A_CIMR0:
     case A_NCMR0:
@@ -536,12 +680,109 @@ static void adc_reset_enter(Object *obj, ResetType type)
     s->n_active = false;
     s->j_active = false;
     s->calibrated = false;
+    s->ctu_active = false;
+    s->dma_pending = false;
     timer_del(&s->timer);
 }
 
 static void adc_reset_hold(Object *obj, ResetType type)
 {
-    qemu_irq_lower(MPC5744P_ADC(obj)->irq);
+    MPC5744PADCState *s = MPC5744P_ADC(obj);
+
+    qemu_irq_lower(s->irq);
+    qemu_irq_lower(s->irq_er);
+    qemu_irq_lower(s->irq_wd);
+    qemu_irq_lower(s->dma_req);
+}
+
+/* Start what a trigger asks for, the way a write of MCR would */
+static void adc_trigger(MPC5744PADCState *s, bool injected)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (REG(s, A_MCR) & MCR_PWDN) {
+        return;
+    }
+    adc_run(s);
+    if (injected) {
+        if (!s->j_active) {
+            adc_start_injected(s);
+            if (s->j_active) {
+                s->conv_end = now + adc_conv_ns(s);
+            }
+        }
+    } else if (!s->n_active) {
+        adc_start_normal(s);
+        if (s->n_active && !s->j_active) {
+            s->conv_end = now + adc_conv_ns(s);
+        }
+    }
+    adc_update(s);
+}
+
+static bool adc_edge(bool old, bool level, bool rising)
+{
+    return rising ? (!old && level) : (old && !level);
+}
+
+static void adc_trigger_in(void *opaque, int n, int level)
+{
+    MPC5744PADCState *s = opaque;
+    uint32_t mcr = REG(s, A_MCR);
+    bool old = s->trig_level;
+
+    s->trig_level = level;
+    if ((mcr & MCR_TRGEN) && adc_edge(old, level, mcr & MCR_EDGE)) {
+        adc_trigger(s, false);
+    }
+}
+
+static void adc_jtrigger_in(void *opaque, int n, int level)
+{
+    MPC5744PADCState *s = opaque;
+    uint32_t mcr = REG(s, A_MCR);
+    bool old = s->jtrig_level;
+
+    s->jtrig_level = level;
+    if ((mcr & MCR_JTRGEN) && adc_edge(old, level, mcr & MCR_JEDGE)) {
+        adc_trigger(s, true);
+    }
+}
+
+/* A CTU trigger for channel n (its rising edge) */
+static void adc_ctu_in(void *opaque, int n, int level)
+{
+    MPC5744PADCState *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t conv_ns;
+
+    if (!level || !(REG(s, A_MCR) & MCR_CTUEN) ||
+        (REG(s, A_MCR) & MCR_PWDN)) {
+        return;
+    }
+    adc_run(s);
+    if (s->ctu_active) {
+        return;     /* one CTU conversion at a time; this one is lost */
+    }
+    conv_ns = adc_conv_ns(s);
+    s->ctu_active = true;
+    s->ctu_ch = n;
+    s->ctu_end = now + conv_ns;
+    if (adc_busy(s)) {
+        /* The chain's conversion under way starts again after it */
+        s->conv_end = s->ctu_end + conv_ns;
+    }
+    adc_update(s);
+}
+
+static void adc_dma_ack_in(void *opaque, int n, int level)
+{
+    MPC5744PADCState *s = opaque;
+
+    if (level && !(REG(s, A_DMAE) & DMAE_DCLR)) {
+        s->dma_pending = false;
+        adc_update(s);
+    }
 }
 
 static void adc_realize(DeviceState *dev, Error **errp)
@@ -565,6 +806,14 @@ static void adc_init(Object *obj)
                           MPC5744P_ADC_MMIO_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
     sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
+    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq_er);
+    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq_wd);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->dma_req, "dma-req", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), adc_trigger_in, "trigger", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), adc_jtrigger_in, "jtrigger", 1);
+    qdev_init_gpio_in_named(DEVICE(obj), adc_ctu_in, "ctu-trigger",
+                            MPC5744P_ADC_NUM_CHANNELS);
+    qdev_init_gpio_in_named(DEVICE(obj), adc_dma_ack_in, "dma-ack", 1);
     for (i = 0; i < MPC5744P_ADC_NUM_CHANNELS; i++) {
         g_autofree char *name = g_strdup_printf("input[%d]", (int)i);
 
@@ -575,8 +824,8 @@ static void adc_init(Object *obj)
 
 static const VMStateDescription vmstate_adc = {
     .name = TYPE_MPC5744P_ADC,
-    .version_id = 2,
-    .minimum_version_id = 2,
+    .version_id = 3,
+    .minimum_version_id = 3,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, MPC5744PADCState, MPC5744P_ADC_NUM_REGS),
         VMSTATE_UINT32_ARRAY(cdr, MPC5744PADCState,
@@ -592,6 +841,13 @@ static const VMStateDescription vmstate_adc = {
         VMSTATE_INT64(conv_end, MPC5744PADCState),
         VMSTATE_BOOL(calibrated, MPC5744PADCState),
         VMSTATE_TIMER(timer, MPC5744PADCState),
+        VMSTATE_BOOL(ctu_active, MPC5744PADCState),
+        VMSTATE_UINT8(ctu_ch, MPC5744PADCState),
+        VMSTATE_INT64(ctu_end, MPC5744PADCState),
+        VMSTATE_BOOL(trig_level, MPC5744PADCState),
+        VMSTATE_BOOL(jtrig_level, MPC5744PADCState),
+        VMSTATE_UINT8(dma_ch, MPC5744PADCState),
+        VMSTATE_BOOL(dma_pending, MPC5744PADCState),
         VMSTATE_END_OF_LIST()
     },
 };

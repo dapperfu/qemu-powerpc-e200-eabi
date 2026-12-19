@@ -343,7 +343,7 @@ static void devkit_mpc5744p_init(MachineState *machine)
 
         if (net >= 0) {
             e200_board_add_analog_sink(&dms->board, net,
-                                       OBJECT(&dms->soc.adc1), prop, 12,
+                                       OBJECT(&dms->soc.adc[1]), prop, 12,
                                        devkit_net(dms, "VDD_AREF"));
         }
     }
