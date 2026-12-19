@@ -313,6 +313,9 @@ config MPC5744P_CGM
 config MPC5744P_CTU
     bool
 
+config MPC5744P_SGEN
+    bool
+
 config E200_TESTDEV
     bool
 
