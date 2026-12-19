@@ -29,6 +29,8 @@
 #include "system/dma.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
+#include "qemu/host-utils.h"
 #include "net/checksum.h"
 #include "net/eth.h"
 #include "trace.h"
@@ -201,6 +203,26 @@ static const VMStateDescription vmstate_imx_eth_txdescs = {
     }
 };
 
+static bool imx_eth_ptp_needed(void *opaque)
+{
+    IMXFECState *s = IMX_FEC(opaque);
+
+    return s->ptp_clock_hz != 0;
+}
+
+static const VMStateDescription vmstate_imx_eth_ptp = {
+    .name = "imx.fec/ptp",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = imx_eth_ptp_needed,
+    .fields = (const VMStateField[]) {
+         VMSTATE_UINT32(ptp_base_val, IMXFECState),
+         VMSTATE_INT64(ptp_base_ns, IMXFECState),
+         VMSTATE_TIMER_PTR(ptp_timer, IMXFECState),
+         VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_imx_eth = {
     .name = TYPE_IMX_FEC,
     .version_id = 3,
@@ -213,11 +235,76 @@ static const VMStateDescription vmstate_imx_eth = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_imx_eth_txdescs,
+        &vmstate_imx_eth_ptp,
         NULL
     },
 };
 
 static void imx_eth_update(IMXFECState *s);
+
+/*
+ * IEEE 1588 timer (ENET_ATCR and the registers after it), run in virtual
+ * time when ptp-clock-hz is set; the i.MX boards leave it at 0 and keep
+ * the timer stopped. ATVR counts ATINC[INC] ns per ENET_TIME_CLK cycle
+ * and wraps at ATPER, setting EIR[TS_TIMER] when ATCR[PEREN] is set
+ * (MPC5744PRM 53.5.12).
+ */
+static uint32_t imx_eth_ptp_period(IMXFECState *s)
+{
+    return s->regs[ENET_ATPER] ? s->regs[ENET_ATPER] : UINT32_MAX;
+}
+
+static uint64_t imx_eth_ptp_ticks(IMXFECState *s, int64_t now)
+{
+    return muldiv64(now - s->ptp_base_ns, s->ptp_clock_hz,
+                    NANOSECONDS_PER_SECOND);
+}
+
+static uint32_t imx_eth_ptp_now(IMXFECState *s)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t val;
+
+    if (!s->ptp_clock_hz || !(s->regs[ENET_ATCR] & ENET_ATCR_EN)) {
+        return s->ptp_base_val;
+    }
+    val = s->ptp_base_val +
+          imx_eth_ptp_ticks(s, now) * (s->regs[ENET_ATINC] & 0x7f);
+    return val % imx_eth_ptp_period(s);
+}
+
+static void imx_eth_ptp_arm(IMXFECState *s)
+{
+    uint32_t inc = s->regs[ENET_ATINC] & 0x7f;
+    uint64_t ticks;
+
+    if (!s->ptp_clock_hz || !inc || !(s->regs[ENET_ATCR] & ENET_ATCR_EN)) {
+        timer_del(s->ptp_timer);
+        return;
+    }
+    ticks = DIV_ROUND_UP(imx_eth_ptp_period(s) - s->ptp_base_val, inc);
+    timer_mod(s->ptp_timer, s->ptp_base_ns +
+              muldiv64(ticks, NANOSECONDS_PER_SECOND, s->ptp_clock_hz) + 1);
+}
+
+/* Start counting again from the current value, after a setting change */
+static void imx_eth_ptp_rebase(IMXFECState *s)
+{
+    s->ptp_base_val = imx_eth_ptp_now(s);
+    s->ptp_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+}
+
+static void imx_eth_ptp_wrap(void *opaque)
+{
+    IMXFECState *s = opaque;
+
+    imx_eth_ptp_rebase(s);
+    if (s->regs[ENET_ATCR] & ENET_ATCR_PEREN) {
+        s->regs[ENET_EIR] |= ENET_INT_TS_TIMER;
+    }
+    imx_eth_ptp_arm(s);
+    imx_eth_update(s);
+}
 
 /*
  * The MII phy could raise a GPIO to the processor which in turn
@@ -617,6 +704,12 @@ static void imx_eth_reset(DeviceState *d)
         s->regs[ENET_ATPER] = 0x3b9aca00;
     }
 
+    s->ptp_base_val = 0;
+    s->ptp_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (s->ptp_timer) {
+        timer_del(s->ptp_timer);
+    }
+
     s->rx_descriptor = 0;
     memset(s->tx_descriptor, 0, sizeof(s->tx_descriptor));
 }
@@ -776,12 +869,42 @@ static void imx_enet_write(IMXFECState *s, uint32_t index, uint32_t value)
         s->regs[index] = value & 0x000000C7;
         break;
     case ENET_ATCR:
-        s->regs[index] = value & 0x00002a9d;
+        if (!s->ptp_clock_hz) {
+            s->regs[index] = value & 0x00002a9d;
+            break;
+        }
+        imx_eth_ptp_rebase(s);
+        if (value & ENET_ATCR_RESTART) {
+            s->ptp_base_val = 0;
+        }
+        if (value & ENET_ATCR_CAPTURE) {
+            s->regs[ENET_ATVR] = s->ptp_base_val;
+        }
+        if (value & (ENET_ATCR_OFFEN | ENET_ATCR_PINPER | ENET_ATCR_SLAVE)) {
+            qemu_log_mask(LOG_UNIMP, "[%s]%s: ATCR offset event, period "
+                          "pin and slave mode are not modelled\n",
+                          TYPE_IMX_FEC, __func__);
+        }
+        /* RESTART and CAPTURE read as 0 once done */
+        s->regs[index] = value & 0x00002a9d &
+                         ~(ENET_ATCR_RESTART | ENET_ATCR_CAPTURE);
+        imx_eth_ptp_arm(s);
         break;
     case ENET_ATVR:
-    case ENET_ATOFF:
-    case ENET_ATPER:
         s->regs[index] = value;
+        if (s->ptp_clock_hz) {
+            imx_eth_ptp_rebase(s);
+            s->ptp_base_val = value;
+            imx_eth_ptp_arm(s);
+        }
+        break;
+    case ENET_ATOFF:
+        s->regs[index] = value;
+        break;
+    case ENET_ATPER:
+        imx_eth_ptp_rebase(s);
+        s->regs[index] = value;
+        imx_eth_ptp_arm(s);
         break;
     case ENET_ATSTMP:
         /* ATSTMP is read only */
@@ -790,9 +913,15 @@ static void imx_enet_write(IMXFECState *s, uint32_t index, uint32_t value)
         break;
     case ENET_ATCOR:
         s->regs[index] = value & 0x7fffffff;
+        if (s->ptp_clock_hz && value) {
+            qemu_log_mask(LOG_UNIMP, "[%s]%s: ATCOR correction is not "
+                          "modelled\n", TYPE_IMX_FEC, __func__);
+        }
         break;
     case ENET_ATINC:
+        imx_eth_ptp_rebase(s);
         s->regs[index] = value & 0x00007f7f;
+        imx_eth_ptp_arm(s);
         break;
     case ENET_TGSR:
         /* implement clear timer flag */
@@ -1282,6 +1411,8 @@ static void imx_eth_realize(DeviceState *dev, Error **errp)
     }
     qdev_connect_gpio_out(DEVICE(&s->mii), 0, &s->mii_irq);
 
+    s->ptp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, imx_eth_ptp_wrap, s);
+
     qemu_macaddr_default_if_unset(&s->conf.macaddr);
 
     s->nic = qemu_new_nic(&imx_eth_net_info, &s->conf,
@@ -1297,6 +1428,7 @@ static const Property imx_eth_properties[] = {
     DEFINE_PROP_UINT32("phy-num", IMXFECState, phy_num, 0),
     DEFINE_PROP_BOOL("phy-connected", IMXFECState, phy_connected, true),
     DEFINE_PROP_BOOL("big-endian", IMXFECState, big_endian, false),
+    DEFINE_PROP_UINT32("ptp-clock-hz", IMXFECState, ptp_clock_hz, 0),
     DEFINE_PROP_LINK("phy-consumer", IMXFECState, phy_consumer, TYPE_IMX_FEC,
                      IMXFECState *),
 };
