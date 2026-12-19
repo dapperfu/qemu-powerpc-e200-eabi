@@ -250,6 +250,15 @@ typedef struct {
 
 #define FSL_IMX25_FEC_SIZE      0x4000
 
+/* "irq-split" outputs, one per MPC57xx ENET interrupt vector */
+enum {
+    IMX_ETH_IRQ_TIMER,
+    IMX_ETH_IRQ_TX,
+    IMX_ETH_IRQ_RX,
+    IMX_ETH_IRQ_ERR,
+    IMX_ETH_NUM_SPLIT_IRQS
+};
+
 struct IMXFECState {
     /*< private >*/
     SysBusDevice parent_obj;
@@ -258,6 +267,7 @@ struct IMXFECState {
     NICState *nic;
     NICConf conf;
     qemu_irq irq[2];
+    qemu_irq irq_split[IMX_ETH_NUM_SPLIT_IRQS];
     MemoryRegion iomem;
 
     uint32_t regs[ENET_MAX];
@@ -273,6 +283,7 @@ struct IMXFECState {
     struct IMXFECState *phy_consumer;
 
     bool is_fec;
+    bool big_endian;
 
     /* Buffer used to assemble a Tx frame */
     uint8_t frame[ENET_MAX_FRAME_SIZE];

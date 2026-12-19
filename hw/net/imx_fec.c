@@ -280,33 +280,88 @@ static void imx_phy_write(IMXFECState *s, int reg, uint32_t val)
     lan9118_phy_write(&s->mii, reg, val);
 }
 
-static void imx_fec_read_bd(IMXFECBufDesc *bd, dma_addr_t addr)
+/*
+ * With big-endian=on (the MPC57xx ENET) descriptors are big-endian unless
+ * ECR[DBSWP] is set: each 32-bit word then holds the halfwords of the
+ * little-endian layout the other way round, so swapping each word gives
+ * the layout of IMXFECBufDesc and IMXENETBufDesc (MPC5744PRM 53.6.3).
+ */
+static void imx_eth_swap_bd(IMXFECState *s, void *bd, size_t size)
+{
+    uint32_t *w = bd;
+    size_t i;
+
+    if (!s->big_endian || (s->regs[ENET_ECR] & ENET_ECR_DSBWP)) {
+        return;
+    }
+    for (i = 0; i < size / 4; i++) {
+        w[i] = bswap32(w[i]);
+    }
+}
+
+static void imx_fec_read_bd(IMXFECState *s, IMXFECBufDesc *bd,
+                            dma_addr_t addr)
 {
     dma_memory_read(&address_space_memory, addr, bd, sizeof(*bd),
                     MEMTXATTRS_UNSPECIFIED);
+    imx_eth_swap_bd(s, bd, sizeof(*bd));
 
     trace_imx_fec_read_bd(addr, bd->flags, bd->length, bd->data);
 }
 
-static void imx_fec_write_bd(IMXFECBufDesc *bd, dma_addr_t addr)
+static void imx_fec_write_bd(IMXFECState *s, IMXFECBufDesc *bd,
+                             dma_addr_t addr)
 {
-    dma_memory_write(&address_space_memory, addr, bd, sizeof(*bd),
+    IMXFECBufDesc out = *bd;
+
+    imx_eth_swap_bd(s, &out, sizeof(out));
+    dma_memory_write(&address_space_memory, addr, &out, sizeof(out),
                      MEMTXATTRS_UNSPECIFIED);
 }
 
-static void imx_enet_read_bd(IMXENETBufDesc *bd, dma_addr_t addr)
+static void imx_enet_read_bd(IMXFECState *s, IMXENETBufDesc *bd,
+                             dma_addr_t addr)
 {
     dma_memory_read(&address_space_memory, addr, bd, sizeof(*bd),
                     MEMTXATTRS_UNSPECIFIED);
+    imx_eth_swap_bd(s, bd, sizeof(*bd));
 
     trace_imx_enet_read_bd(addr, bd->flags, bd->length, bd->data,
                    bd->option, bd->status);
 }
 
-static void imx_enet_write_bd(IMXENETBufDesc *bd, dma_addr_t addr)
+static void imx_enet_write_bd(IMXFECState *s, IMXENETBufDesc *bd,
+                              dma_addr_t addr)
 {
-    dma_memory_write(&address_space_memory, addr, bd, sizeof(*bd),
+    IMXENETBufDesc out = *bd;
+
+    imx_eth_swap_bd(s, &out, sizeof(out));
+    dma_memory_write(&address_space_memory, addr, &out, sizeof(out),
                      MEMTXATTRS_UNSPECIFIED);
+}
+
+/*
+ * The MPC57xx ENET has one interrupt line per source group (MPC5744PRM
+ * Table 7-16: timer, transmit, receive, and error and generic), driven
+ * on the "irq-split" outputs; the two i.MX lines are not changed.
+ */
+static void imx_eth_update_split_irqs(IMXFECState *s)
+{
+    static const uint32_t group[IMX_ETH_NUM_SPLIT_IRQS] = {
+        [IMX_ETH_IRQ_TIMER] = ENET_INT_TS_AVAIL | ENET_INT_TS_TIMER,
+        [IMX_ETH_IRQ_TX]    = ENET_INT_TXF | ENET_INT_TXB,
+        [IMX_ETH_IRQ_RX]    = ENET_INT_RXF | ENET_INT_RXB,
+        [IMX_ETH_IRQ_ERR]   = ENET_INT_HB | ENET_INT_BABR | ENET_INT_BABT |
+                              ENET_INT_GRA | ENET_INT_MII |
+                              ENET_INT_EBERR | ENET_INT_LC | ENET_INT_RL |
+                              ENET_INT_UN | ENET_INT_PLR | ENET_INT_WAKEUP,
+    };
+    uint32_t pending = s->regs[ENET_EIR] & s->regs[ENET_EIMR];
+    int i;
+
+    for (i = 0; i < IMX_ETH_NUM_SPLIT_IRQS; i++) {
+        qemu_set_irq(s->irq_split[i], !!(pending & group[i]));
+    }
 }
 
 static void imx_eth_update(IMXFECState *s)
@@ -348,6 +403,8 @@ static void imx_eth_update(IMXFECState *s)
     } else {
         qemu_set_irq(s->irq[0], 0);
     }
+
+    imx_eth_update_split_irqs(s);
 }
 
 static void imx_fec_do_tx(IMXFECState *s)
@@ -360,7 +417,7 @@ static void imx_fec_do_tx(IMXFECState *s)
         IMXFECBufDesc bd;
         int len;
 
-        imx_fec_read_bd(&bd, addr);
+        imx_fec_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_R) == 0) {
 
             /* Run out of descriptors to transmit.  */
@@ -387,7 +444,7 @@ static void imx_fec_do_tx(IMXFECState *s)
         s->regs[ENET_EIR] |= ENET_INT_TXB;
         bd.flags &= ~ENET_BD_R;
         /* Write back the modified descriptor.  */
-        imx_fec_write_bd(&bd, addr);
+        imx_fec_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_TDSR];
@@ -442,7 +499,7 @@ static void imx_enet_do_tx(IMXFECState *s, uint32_t index)
         IMXENETBufDesc bd;
         int len;
 
-        imx_enet_read_bd(&bd, addr);
+        imx_enet_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_R) == 0) {
             /* Run out of descriptors to transmit.  */
 
@@ -489,7 +546,7 @@ static void imx_enet_do_tx(IMXFECState *s, uint32_t index)
         }
         bd.flags &= ~ENET_BD_R;
         /* Write back the modified descriptor.  */
-        imx_enet_write_bd(&bd, addr);
+        imx_enet_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[tdsr];
@@ -516,7 +573,7 @@ static void imx_eth_enable_rx(IMXFECState *s, bool flush)
 {
     IMXFECBufDesc bd;
 
-    imx_fec_read_bd(&bd, s->rx_descriptor);
+    imx_fec_read_bd(s, &bd, s->rx_descriptor);
 
     s->regs[ENET_RDAR] = (bd.flags & ENET_BD_E) ? ENET_RDAR_RDAR : 0;
 
@@ -979,7 +1036,7 @@ static ssize_t imx_fec_receive(NetClientState *nc, const uint8_t *buf,
 
     addr = s->rx_descriptor;
     while (size > 0) {
-        imx_fec_read_bd(&bd, addr);
+        imx_fec_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_E) == 0) {
             /* No descriptors available.  Bail out.  */
             /*
@@ -1021,7 +1078,7 @@ static ssize_t imx_fec_receive(NetClientState *nc, const uint8_t *buf,
         } else {
             s->regs[ENET_EIR] |= ENET_INT_RXB;
         }
-        imx_fec_write_bd(&bd, addr);
+        imx_fec_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_RDSR];
@@ -1079,7 +1136,7 @@ static ssize_t imx_enet_receive(NetClientState *nc, const uint8_t *buf,
 
     addr = s->rx_descriptor;
     while (size > 0) {
-        imx_enet_read_bd(&bd, addr);
+        imx_enet_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_E) == 0) {
             /* No descriptors available.  Bail out.  */
             /*
@@ -1145,7 +1202,7 @@ static ssize_t imx_enet_receive(NetClientState *nc, const uint8_t *buf,
                 s->regs[ENET_EIR] |= ENET_INT_RXB;
             }
         }
-        imx_enet_write_bd(&bd, addr);
+        imx_enet_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_RDSR];
@@ -1179,6 +1236,14 @@ static const MemoryRegionOps imx_eth_ops = {
     .endianness            = DEVICE_NATIVE_ENDIAN,
 };
 
+static const MemoryRegionOps imx_eth_be_ops = {
+    .read                  = imx_eth_read,
+    .write                 = imx_eth_write,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+    .endianness            = DEVICE_BIG_ENDIAN,
+};
+
 static void imx_eth_cleanup(NetClientState *nc)
 {
     IMXFECState *s = IMX_FEC(qemu_get_nic_opaque(nc));
@@ -1201,11 +1266,14 @@ static void imx_eth_realize(DeviceState *dev, Error **errp)
     IMXFECState *s = IMX_FEC(dev);
     SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &imx_eth_ops, s,
+    memory_region_init_io(&s->iomem, OBJECT(dev),
+                          s->big_endian ? &imx_eth_be_ops : &imx_eth_ops, s,
                           TYPE_IMX_FEC, FSL_IMX25_FEC_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq[0]);
     sysbus_init_irq(sbd, &s->irq[1]);
+    qdev_init_gpio_out_named(dev, s->irq_split, "irq-split",
+                             IMX_ETH_NUM_SPLIT_IRQS);
 
     qemu_init_irq(&s->mii_irq, imx_phy_update_irq, s, 0);
     object_initialize_child(OBJECT(s), "mii", &s->mii, TYPE_LAN9118_PHY);
@@ -1228,6 +1296,7 @@ static const Property imx_eth_properties[] = {
     DEFINE_PROP_UINT32("tx-ring-num", IMXFECState, tx_ring_num, 1),
     DEFINE_PROP_UINT32("phy-num", IMXFECState, phy_num, 0),
     DEFINE_PROP_BOOL("phy-connected", IMXFECState, phy_connected, true),
+    DEFINE_PROP_BOOL("big-endian", IMXFECState, big_endian, false),
     DEFINE_PROP_LINK("phy-consumer", IMXFECState, phy_consumer, TYPE_IMX_FEC,
                      IMXFECState *),
 };
