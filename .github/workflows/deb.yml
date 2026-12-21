@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: deb-${{ github.ref }}
@@ -62,3 +62,28 @@ jobs:
           name: powerpc-vle-qemu-deb
           path: powerpc-vle-qemu.deb
           if-no-files-found: error
+
+      # Publish the main branch builds as GitHub releases so the .deb can be
+      # downloaded without compiling. Only the two newest are kept.
+      - name: Publish the package as a release
+        if: github.ref == 'refs/heads/e200-vle-mpc5744p'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="deb-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" powerpc-vle-qemu.deb \
+            --target "$GITHUB_SHA" \
+            --title "powerpc-vle-qemu .deb (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Automated build of ${GITHUB_SHA::12}. Install with \`sudo apt install ./powerpc-vle-qemu.deb\`; the emulator is /opt/e200-toolchain/bin/qemu-system-e200."
+
+      - name: Keep only the two newest package releases
+        if: github.ref == 'refs/heads/e200-vle-mpc5744p'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --limit 100 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("deb-"))]
+                  | sort_by(.createdAt) | reverse | .[2:] | .[].tagName' |
+          while read -r tag; do
+            gh release delete "$tag" --yes --cleanup-tag
+          done
