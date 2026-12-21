@@ -347,6 +347,9 @@ config MPC5744P_RGM
 config MPC5744P_PCU
     bool
 
+config MPC5744P_PLATFORM
+    bool
+
 config MPC5744P_CMU
     bool
 

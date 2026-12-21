@@ -191,6 +191,7 @@ config MPC5744P_SOC
     select MPC5744P_MC_ME
     select MPC5744P_RGM
     select MPC5744P_PCU
+    select MPC5744P_PLATFORM
     select MPC5744P_CMU
     select MPC5744P_WKPU
     select MPC57XX_SIUL2

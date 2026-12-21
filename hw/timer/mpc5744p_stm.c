@@ -12,8 +12,10 @@
  *   - four channels at 0x10 + 0x10 * n: CCR (CEN), CIR (CIF, write 1 to
  *     clear), CMP. An enabled channel sets CIF when STM_CNT equals its
  *     CMP; CIF is the channel's interrupt request.
- * The module clock is the "clock-frequency" property (40 MHz, as for
- * PIT_0) until MC_CGM is modelled (plan Q6). Not modelled: CR[FRZ] (the
+ * The module clock is the "clk" input, PBRIDGEx_CLK on the MPC5744P
+ * (7.9.1: the STM's "system clock" is PBRIDGEx_CLK); an STM whose "clk"
+ * is not connected runs at its "clock-frequency" property instead. While
+ * the clock is stopped CNT holds its value. Not modelled: CR[FRZ] (the
  * counter does not stop in debug mode).
  *
  * Copyright (c) 2026 the e200 fork authors.
@@ -28,6 +30,7 @@
 #include "qapi/error.h"
 #include "hw/timer/mpc5744p_stm.h"
 #include "hw/core/irq.h"
+#include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 
@@ -50,17 +53,17 @@ static uint64_t stm_tick_ns(MPC5744PSTMState *s, uint64_t ticks)
 {
     uint32_t div = ((s->cr >> CR_CPS_SHIFT) & 0xff) + 1;
 
-    return muldiv64(ticks, (uint64_t)div * NANOSECONDS_PER_SECOND, s->freq_hz);
+    return muldiv64(ticks, (uint64_t)div * NANOSECONDS_PER_SECOND, s->clk_hz);
 }
 
 static uint32_t stm_count(MPC5744PSTMState *s, int64_t now)
 {
     uint32_t div = ((s->cr >> CR_CPS_SHIFT) & 0xff) + 1;
 
-    if (!(s->cr & CR_TEN)) {
+    if (!(s->cr & CR_TEN) || !s->clk_hz) {
         return s->cnt;
     }
-    return s->cnt + muldiv64(now - s->base_ns, s->freq_hz,
+    return s->cnt + muldiv64(now - s->base_ns, s->clk_hz,
                              (uint64_t)div * NANOSECONDS_PER_SECOND);
 }
 
@@ -84,7 +87,7 @@ static int64_t stm_deadline(MPC5744PSTMState *s, int n, int64_t now)
     uint64_t ticks;
     int64_t t;
 
-    if (!(s->cr & CR_TEN) || !(s->ccr[n] & CCR_CEN)) {
+    if (!(s->cr & CR_TEN) || !(s->ccr[n] & CCR_CEN) || !s->clk_hz) {
         return -1;
     }
     /* The tick that makes CNT == CMP; a match now was handled already */
@@ -225,6 +228,23 @@ static void stm_reset(DeviceState *dev)
     timer_del(s->timer);
 }
 
+static uint64_t stm_input_hz(MPC5744PSTMState *s)
+{
+    return clock_has_source(s->clk) ? clock_get_hz(s->clk) : s->freq_hz;
+}
+
+/* A new module clock: CNT keeps what it counted at the old one */
+static void stm_clk_update(void *opaque, ClockEvent event)
+{
+    MPC5744PSTMState *s = opaque;
+
+    stm_sync(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    s->clk_hz = stm_input_hz(s);
+    if (s->timer) {
+        stm_schedule(s);
+    }
+}
+
 static void stm_init(Object *obj)
 {
     MPC5744PSTMState *s = MPC5744P_STM(obj);
@@ -233,6 +253,8 @@ static void stm_init(Object *obj)
     memory_region_init_io(&s->mmio, obj, &stm_ops, s, TYPE_MPC5744P_STM,
                           MPC5744P_STM_MMIO_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
+    s->clk = qdev_init_clock_in(DEVICE(obj), "clk", stm_clk_update, s,
+                                ClockUpdate);
     for (n = 0; n < MPC5744P_STM_NUM_CHANNELS; n++) {
         sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq[n]);
     }
@@ -242,23 +264,25 @@ static void stm_realize(DeviceState *dev, Error **errp)
 {
     MPC5744PSTMState *s = MPC5744P_STM(dev);
 
-    if (s->freq_hz == 0) {
+    if (!clock_has_source(s->clk) && s->freq_hz == 0) {
         error_setg(errp, "%s: clock-frequency must not be 0",
                    TYPE_MPC5744P_STM);
         return;
     }
+    s->clk_hz = stm_input_hz(s);
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, stm_timer_cb, s);
 }
 
 static const VMStateDescription vmstate_stm = {
     .name = TYPE_MPC5744P_STM,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_TIMER_PTR(timer, MPC5744PSTMState),
         VMSTATE_UINT32(cr, MPC5744PSTMState),
         VMSTATE_UINT32(cnt, MPC5744PSTMState),
         VMSTATE_INT64(base_ns, MPC5744PSTMState),
+        VMSTATE_UINT64(clk_hz, MPC5744PSTMState),
         VMSTATE_UINT32_ARRAY(ccr, MPC5744PSTMState, MPC5744P_STM_NUM_CHANNELS),
         VMSTATE_UINT32_ARRAY(cir, MPC5744PSTMState, MPC5744P_STM_NUM_CHANNELS),
         VMSTATE_UINT32_ARRAY(cmp, MPC5744PSTMState, MPC5744P_STM_NUM_CHANNELS),

@@ -12,6 +12,7 @@
 #define HW_CHAR_MPC5744P_LINFLEXD_H
 
 #include "hw/core/sysbus.h"
+#include "hw/core/clock.h"
 #include "chardev/char-fe.h"
 #include "qom/object.h"
 
@@ -65,6 +66,7 @@ struct MPC5744PLinFlexDState {
 
     /* Properties */
     uint32_t clock_hz;
+    Clock *clk;
     bool echo;
 
     uint32_t lincr1;

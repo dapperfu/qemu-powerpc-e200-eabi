@@ -31,9 +31,13 @@
  * same interrupt, and the interrupts the e200z4251n3 does not have get
  * the slots from 12 up (devkit.h lists them).
  *
- *   - Critical input, machine check, debug and watchdog save their state
- *     in CSRR0/1, MCSRR0/1 or DSRR0/1: their slots end QEMU with exit
- *     status 0x40 + the slot.
+ *   - Critical input, debug and watchdog save their state in CSRR0/1 or
+ *     DSRR0/1: their slots end QEMU with exit status 0x40 + the slot.
+ *   - The machine check slot copies MCSRR0/1 into SRR0/1 and goes on as
+ *     the slots below do, so a test may handle it and return; without a
+ *     handler it ends QEMU with 0x41 as before. SRR0/1 are lost if the
+ *     machine check comes before another interrupt's entry has saved
+ *     them, which the tests that use it avoid.
  *   - Every other slot saves the volatile registers, SRR0 and SRR1 on the
  *     stack and calls __exc_handlers[slot](slot, frame); with no handler
  *     QEMU ends with exit status 0x40 + the slot. The handler returns
@@ -55,6 +59,8 @@
 #define SPR_SRR0    26
 #define SPR_SRR1    27
 #define SPR_IVPR    63
+#define SPR_MCSRR0  570
+#define SPR_MCSRR1  571
 #define SPR_IVOR0   400
 #define SPR_IVOR32  528
 
@@ -261,10 +267,17 @@ _start:
     LI      %r3, \n
     B       exc_common
 .endm
+.macro MCHECK_SLOT n
+    .balign 16
+    STWU    %r1, -FRAME(%r1)
+    STW     %r3, F_R(3)(%r1)
+    LI      %r3, \n
+    B       mcheck_common
+.endm
 
     .section .vectors, "ax"
     FATAL_SLOT 0                    /* 0x00 critical input */
-    FATAL_SLOT 1                    /* 0x10 machine check */
+    MCHECK_SLOT 1                   /* 0x10 machine check */
     SLOT    2                       /* 0x20 data storage */
     SLOT    3                       /* 0x30 instruction storage */
     SLOT    4                       /* 0x40 external input (INTC) */
@@ -305,6 +318,15 @@ hw_vector_entry:
     STW     %r4, 0(%r3)
     LWZ     %r4, F_R(4)(%r1)
     LI      %r3, SLOT_EXTERNAL
+    B       exc_common
+
+/* MCSRR0/1 to SRR0/1, so that exc_common returns with rfi */
+mcheck_common:
+    mfspr   %r3, SPR_MCSRR0
+    mtspr   SPR_SRR0, %r3
+    mfspr   %r3, SPR_MCSRR1
+    mtspr   SPR_SRR1, %r3
+    LI      %r3, 1
     B       exc_common
 
 exc_common:

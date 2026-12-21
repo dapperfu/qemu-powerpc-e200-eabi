@@ -36,6 +36,7 @@
 #include "hw/misc/mpc5744p_cmu.h"
 #include "hw/misc/mpc5744p_mc_me.h"
 #include "hw/misc/mpc5744p_pcu.h"
+#include "hw/misc/mpc5744p_platform.h"
 #include "hw/misc/mpc5744p_rgm.h"
 #include "hw/misc/mpc5744p_wkpu.h"
 #include "hw/net/mpc5744p_flexcan.h"
@@ -106,6 +107,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PSoCState, MPC5744P_SOC)
 #define MPC5744P_STM0_BASE          0xFC068000
 #define MPC5744P_WKPU_BASE          0xFFF98000
 #define MPC5744P_PCU_BASE           0xFFFA0000
+/* PBRIDGE_1, PBRIDGE_0, XBAR, PRAMC, PCM and PFLASH */
+#define MPC5744P_NUM_PLATFORM       6
 #define MPC5744P_CMU0_BASE          0xFBFB0200
 #define MPC5744P_CMU_STRIDE         0x40
 #define MPC5744P_NUM_CMU            5
@@ -239,6 +242,7 @@ struct MPC5744PSoCState {
     MPC5744PMCMEState mc_me;
     MPC5744PRGMState rgm;
     MPC5744PPCUState pcu;
+    MPC5744PPlatformState platform[MPC5744P_NUM_PLATFORM];
     MPC5744PWKPUState wkpu;
     MPC5744PCMUState cmu[MPC5744P_NUM_CMU];
     MPC57xxSIUL2State siul2;
@@ -254,6 +258,9 @@ struct MPC5744PSoCState {
     MPC5744PSMPUState smpu;
     MPC5744PXBICState xbic[MPC5744P_NUM_XBIC];
     E200TestDevState testdev;
+
+    /* NMIOUT of the FCCU (Addendum Figure 3-6), by MPC5744P_NMI_* */
+    bool nmi_in[3];
 };
 
 #endif

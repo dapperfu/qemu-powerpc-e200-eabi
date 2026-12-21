@@ -1150,7 +1150,15 @@ static void powerpc_excp_booke(PowerPCCPU *cpu, int excp)
         srr1 = SPR_BOOKE_CSRR1;
         break;
     case POWERPC_EXCP_MCHECK:    /* Machine check exception                  */
-        powerpc_mcheck_checkstop(env);
+        /*
+         * e200 fork: no checkstop on the e200. Its asynchronous machine
+         * checks wait for MSR[ME] (ppc_next_unmasked_interrupt), and NMI
+         * and error report machine checks are taken whatever MSR[ME]
+         * says (e200z4RM 5.7.2.1)
+         */
+        if (!(env->flags & POWERPC_FLAG_E200)) {
+            powerpc_mcheck_checkstop(env);
+        }
         /* machine check exceptions don't have ME set */
         new_msr &= ~((target_ulong)1 << MSR_ME);
 
@@ -2209,8 +2217,17 @@ static int ppc_next_unmasked_interrupt(CPUPPCState *env)
     if (pending_interrupts & PPC_INTERRUPT_RESET) {
         return PPC_INTERRUPT_RESET;
     }
-    /* Machine check exception */
-    if (pending_interrupts & PPC_INTERRUPT_MCK) {
+    /* e200 fork: NMI, a machine check that nothing masks */
+    if (pending_interrupts & PPC_INTERRUPT_NMI) {
+        return PPC_INTERRUPT_NMI;
+    }
+    /*
+     * Machine check exception; an e200 keeps an asynchronous one pending
+     * while MSR[ME] is 0 (e200z4RM 5.7.2.1.3)
+     */
+    if ((pending_interrupts & PPC_INTERRUPT_MCK) &&
+        (!(env->flags & POWERPC_FLAG_E200) ||
+         FIELD_EX64(env->msr, MSR, ME))) {
         return PPC_INTERRUPT_MCK;
     }
 #if 0 /* TODO */
@@ -2573,6 +2590,11 @@ static void ppc_deliver_interrupt(CPUPPCState *env, int interrupt)
         break;
     case PPC_INTERRUPT_MCK: /* Machine check exception */
         env->pending_interrupts &= ~PPC_INTERRUPT_MCK;
+        powerpc_excp(cpu, POWERPC_EXCP_MCHECK);
+        break;
+    case PPC_INTERRUPT_NMI: /* e200 fork: MCSR[NMI] is set when taken */
+        env->pending_interrupts &= ~PPC_INTERRUPT_NMI;
+        env->spr[SPR_BOOKE_MCSR] |= MCSR_E200_NMI;
         powerpc_excp(cpu, POWERPC_EXCP_MCHECK);
         break;
 

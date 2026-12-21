@@ -72,8 +72,11 @@ void uart_init(void)
     REG32(LINFLEXD_0 + UARTCR) = UARTCR_UART | UARTCR_WL0 |
                                  UARTCR_TXEN | UARTCR_RXEN;
 
-    /* 19200 baud from a 16 MHz module clock: 16e6 / (16 * 19200) = 52.08 */
-    REG32(LINFLEXD_0 + LINIBRR) = 52;
+    /*
+     * 19200 baud from the baud clock out of reset, HALFSYS_CLK = IRCOSC / 2
+     * = 8 MHz (13.4, Figure 13-3): 8e6 / (16 * 19200) = 26.04
+     */
+    REG32(LINFLEXD_0 + LINIBRR) = 26;
     REG32(LINFLEXD_0 + LINFBRR) = 1;
 
     REG32(LINFLEXD_0 + LINCR1) &= ~LINCR1_INIT;
@@ -126,4 +129,48 @@ void check_eq(const char *what, uint32_t got, uint32_t want)
         failures++;
     }
     uart_puts("\n");
+}
+
+/* MC_ME and MC_CGM registers (59.3, 27.3, 25.5) */
+#define ME_GS           0xFFFB8000u
+#define ME_MCTL         0xFFFB8004u
+#define ME_DRUN_MC      0xFFFB802Cu
+#define ME_GS_MTRANS    0x08000000u
+#define CGM_SC_DC0      0xFFFB07E8u
+#define CGM_AC3_SC      0xFFFB0860u
+#define CGM_AC4_SC      0xFFFB0880u
+#define PLLDIG_PLL0DV   0xFFFB0108u
+#define PLLDIG_PLL1DV   0xFFFB0128u
+
+/* Request DRUN again with the key, and wait until the transition ends */
+static void drun_transition(void)
+{
+    int i;
+
+    REG32(ME_MCTL) = 0x30005AF0u;
+    REG32(ME_MCTL) = 0x3000A50Fu;
+    for (i = 0; REG32(ME_GS) & ME_GS_MTRANS; i++) {
+        if (i == POLL_LIMIT) {
+            die(EXIT_CLOCK_STUCK);
+        }
+    }
+}
+
+void system160mhz(void)
+{
+    /* PBRIDGEx_CLK = system clock / 4, under 50 MHz (Table 13-2) */
+    REG32(CGM_SC_DC0) = 0x80030000u;
+
+    /* XOSC as PLL0's reference; PHI = 40 MHz x 20 / 2 / 2, PHI1 / 2 */
+    REG32(CGM_AC3_SC) = 0x01000000u;
+    REG32(PLLDIG_PLL0DV) = 0x50022014u;
+    /* DRUN: XOSC and PLL0 on, system clock PLL0 PHI (200 MHz) */
+    REG32(ME_DRUN_MC) = 0x00130072u;
+    drun_transition();
+
+    /* PLL1 from PLL0 PHI1: 40 MHz x 16 / 2 / 2 = 160 MHz */
+    REG32(CGM_AC4_SC) = 0x03000000u;
+    REG32(PLLDIG_PLL1DV) = 0x00020010u;
+    REG32(ME_DRUN_MC) = 0x001300F4u;
+    drun_transition();
 }

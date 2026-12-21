@@ -13,6 +13,7 @@
 
 #include "hw/core/sysbus.h"
 #include "qemu/timer.h"
+#include "hw/core/clock.h"
 #include "qom/object.h"
 
 #define TYPE_MPC5744P_STM "mpc5744p-stm"
@@ -27,7 +28,9 @@ struct MPC5744PSTMState {
     MemoryRegion mmio;
     QEMUTimer *timer;
     qemu_irq irq[MPC5744P_STM_NUM_CHANNELS];
-    uint32_t freq_hz;       /* property: the module clock */
+    uint32_t freq_hz;       /* property: the clock without "clk" */
+    Clock *clk;
+    uint64_t clk_hz;        /* the module clock in use */
 
     uint32_t cr;
     uint32_t cnt;           /* CNT at base_ns */

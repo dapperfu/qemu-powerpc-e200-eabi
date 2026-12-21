@@ -7,8 +7,8 @@
  *
  * Expected values come from MPC5744PRM Rev. 6: Tables 13-4 and 13-5 (PLL
  * divider and XOSC_CTL reset values), 25.5 (PLLDIG), 27.3.11-27.3.24
- * (MC_CGM) and 28.3.1 (XOSC_CTL). Mode transitions that switch the
- * sources on are in mpc5744p-mc-me-test.c.
+ * (MC_CGM), 28.3.1 (XOSC_CTL) and 29.3.1 (IRCOSC_CTL). Mode
+ * transitions that switch the sources on are in mpc5744p-mc-me-test.c.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -21,6 +21,7 @@
 
 #define CGM_PATH    "/machine/soc/mc_cgm"
 #define CGM         0xFFFB0000
+#define IRCOSC_CTL  (CGM + 0x000)
 #define XOSC_CTL    (CGM + 0x080)
 #define PLL0CR      (CGM + 0x100)
 #define PLL0SR      (CGM + 0x104)
@@ -129,6 +130,20 @@ static void test_xosc_ctl(void)
     qtest_quit(qts);
 }
 
+static void test_ircosc_ctl(void)
+{
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    g_assert_cmphex(qtest_readl(qts, IRCOSC_CTL), ==, 0);
+    /* USER_TRIM, bit 7 and bits 19-23 read back; the rest stay 0 */
+    qtest_writel(qts, IRCOSC_CTL, 0xFFFFFFFF);
+    g_assert_cmphex(qtest_readl(qts, IRCOSC_CTL), ==, 0x011F1F00);
+    /* USER_TRIM alone, by byte */
+    qtest_writeb(qts, IRCOSC_CTL + 1, 0x10);
+    g_assert_cmphex(qtest_readl(qts, IRCOSC_CTL), ==, 0x01101F00);
+    qtest_quit(qts);
+}
+
 static void test_pll_references(void)
 {
     QTestState *qts = qtest_init("-M devkit-mpc5744p");
@@ -151,6 +166,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-cgm/reset-values", test_reset_values);
     qtest_add_func("/mpc5744p-cgm/plldig-fields", test_plldig_fields);
     qtest_add_func("/mpc5744p-cgm/xosc-ctl", test_xosc_ctl);
+    qtest_add_func("/mpc5744p-cgm/ircosc-ctl", test_ircosc_ctl);
     qtest_add_func("/mpc5744p-cgm/pll-references", test_pll_references);
     return g_test_run();
 }

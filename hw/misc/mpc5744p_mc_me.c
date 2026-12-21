@@ -365,6 +365,10 @@ static void mc_me_write_mctl(MPC5744PMCMEState *s, uint32_t val)
         mc_me_invalid(s, IMTS_S_MRI);
         return;
     }
+    if (!s->mode_requested) {
+        s->mode_requested = true;
+        qemu_set_irq(s->mode_requested_irq, 1);
+    }
     mc_me_start(s, mode);
 }
 
@@ -613,6 +617,7 @@ static void mc_me_reset_hold(Object *obj, ResetType type)
     s->caddr = 0;
     s->key_ok = false;
     s->safe_req = false;
+    s->mode_requested = false;
     /* At the end of the reset sequence the chip is in DRUN (59.4.2.2) */
     s->prev_mode = MPC5744P_MODE_RESET;
     s->cur_mode = s->target_mode = s->parent_mode = MPC5744P_MODE_DRUN;
@@ -623,7 +628,10 @@ static void mc_me_reset_hold(Object *obj, ResetType type)
 
 static void mc_me_reset_exit(Object *obj, ResetType type)
 {
-    mc_me_update_irq(MPC5744P_MC_ME(obj));
+    MPC5744PMCMEState *s = MPC5744P_MC_ME(obj);
+
+    mc_me_update_irq(s);
+    qemu_set_irq(s->mode_requested_irq, 0);
 }
 
 static void mc_me_init(Object *obj)
@@ -641,6 +649,8 @@ static void mc_me_init(Object *obj)
                             "safe-request", 1);
     qdev_init_gpio_out_named(DEVICE(obj), &s->reset_func, "reset-func", 1);
     qdev_init_gpio_out_named(DEVICE(obj), &s->reset_dest, "reset-dest", 1);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->mode_requested_irq,
+                             "mode-requested", 1);
     s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, mc_me_timer, s);
 }
 
@@ -660,8 +670,8 @@ static const Property mc_me_properties[] = {
 
 static const VMStateDescription vmstate_mc_me = {
     .name = TYPE_MPC5744P_MC_ME,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(mctl, MPC5744PMCMEState),
         VMSTATE_UINT32(me, MPC5744PMCMEState),
@@ -682,6 +692,7 @@ static const VMStateDescription vmstate_mc_me = {
         VMSTATE_UINT32(parent_mode, MPC5744PMCMEState),
         VMSTATE_BOOL(mtrans, MPC5744PMCMEState),
         VMSTATE_BOOL(key_ok, MPC5744PMCMEState),
+        VMSTATE_BOOL(mode_requested, MPC5744PMCMEState),
         VMSTATE_BOOL(safe_req, MPC5744PMCMEState),
         VMSTATE_TIMER_PTR(timer, MPC5744PMCMEState),
         VMSTATE_END_OF_LIST()

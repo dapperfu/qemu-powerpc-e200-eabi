@@ -88,16 +88,24 @@ typedef struct {
  * Every Table 5-1 slot without a model yet. Bridges and modules run
  * from the plan's Q6-Q10; a slot moves to a real device when one exists.
  */
+/* The platform configuration registers (Table 5-1), as register files */
+static const struct {
+    const char *name;
+    const char *type;
+    hwaddr base;
+} mpc5744p_platform[MPC5744P_NUM_PLATFORM] = {
+    { "pbridge_1",  TYPE_MPC5744P_PBRIDGE_B,    0xF8000000 },
+    { "pbridge_0",  TYPE_MPC5744P_PBRIDGE_A,    0xFC000000 },
+    { "xbar_0",     TYPE_MPC5744P_XBAR,         0xFC004000 },
+    { "pram",       TYPE_MPC5744P_PRAMC,        0xFC020000 },
+    { "pcm",        TYPE_MPC5744P_PCM,          0xFC028000 },
+    { "pflash",     TYPE_MPC5744P_PFLASH_REGS,  0xFC030000 },
+};
+
 static const MPC5744PSlot mpc5744p_unimplemented[] = {
-    { "pbridge_1",  0xF8000000, 16 * KiB },
-    { "pbridge_0",  0xFC000000, 16 * KiB },
-    { "xbar_0",     0xFC004000, 16 * KiB },
-    { "pram",       0xFC020000, 16 * KiB },
-    { "pcm",        0xFC028000, 16 * KiB },
-    { "pflash",     0xFC030000, 16 * KiB },
     { "dcl_ips0",   0xFFC00104, 4 },
     { "gcr",        0xFFC0C000, 8 },            /* GCR, RCCU_STAT */
-    /* IRCOSC at +0; MC_CGM, XOSC and PLLDIG are modelled over it */
+    /* IRCOSC, XOSC, PLLDIG and MC_CGM are modelled over it */
     { "mc_cgm",     0xFFFB0000, 16 * KiB },
     { "c55fmc",     0xFFFE0000, 16 * KiB },
     { "bam",        MPC5744P_BAM_BASE, 16 * KiB },
@@ -196,6 +204,28 @@ static void mpc5744p_fccu_reset_req(void *opaque, int n, int level)
     }
 }
 
+/*
+ * NMIOUT (Addendum 3.7.5, Figure 3-6): the FCCU's own NMI or the WKPU's,
+ * which reaches the core through the FCCU, masked until software has
+ * requested a mode change after the reset. It drives p_nmi_b.
+ */
+enum {
+    MPC5744P_NMI_FCCU,
+    MPC5744P_NMI_WKPU,
+    MPC5744P_NMI_UNMASK,
+};
+
+static void mpc5744p_nmi_in(void *opaque, int n, int level)
+{
+    MPC5744PSoCState *s = opaque;
+
+    s->nmi_in[n] = level;
+    qemu_set_irq(qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_E200_NMI),
+                 (s->nmi_in[MPC5744P_NMI_FCCU] ||
+                  s->nmi_in[MPC5744P_NMI_WKPU]) &&
+                 s->nmi_in[MPC5744P_NMI_UNMASK]);
+}
+
 /* FCCU, XBIC_0/1; SMPU_0 is realized before the core */
 static bool mpc5744p_realize_safety(MPC5744PSoCState *s, Error **errp)
 {
@@ -216,7 +246,9 @@ static bool mpc5744p_realize_safety(MPC5744PSoCState *s, Error **errp)
                        mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_ALARM));
     sysbus_connect_irq(SYS_BUS_DEVICE(fccu), 1,
                        mpc5744p_intc_in(s, MPC5744P_IRQ_FCCU_CFG_TO));
-    /* IRQ 2, the NMI to the core, is not connected (Open items) */
+    sysbus_connect_irq(SYS_BUS_DEVICE(fccu), MPC5744P_FCCU_IRQ_NMI,
+                       qemu_allocate_irq(mpc5744p_nmi_in, s,
+                                         MPC5744P_NMI_FCCU));
     for (i = 0; i < 2; i++) {
         qdev_connect_gpio_out_named(fccu, "reset-req", i,
             qemu_allocate_irq(mpc5744p_fccu_reset_req, s, i));
@@ -457,6 +489,10 @@ static void mpc5744p_soc_init(Object *obj)
     object_initialize_child(obj, "mc_me", &s->mc_me, TYPE_MPC5744P_MC_ME);
     object_initialize_child(obj, "mc_rgm", &s->rgm, TYPE_MPC5744P_RGM);
     object_initialize_child(obj, "mc_pcu", &s->pcu, TYPE_MPC5744P_PCU);
+    for (i = 0; i < MPC5744P_NUM_PLATFORM; i++) {
+        object_initialize_child(obj, mpc5744p_platform[i].name,
+                                &s->platform[i], mpc5744p_platform[i].type);
+    }
     object_initialize_child(obj, "wkpu", &s->wkpu, TYPE_MPC5744P_WKPU);
     for (i = 0; i < MPC5744P_NUM_CMU; i++) {
         g_autofree char *name = g_strdup_printf("cmu_%d", i);
@@ -884,9 +920,15 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
                     MPC5744P_CGM_BASE + MPC5744P_XOSC_OFFSET);
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 2,
                     MPC5744P_CGM_BASE + MPC5744P_PLLDIG_OFFSET);
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->cgm), 3,
+                    MPC5744P_CGM_BASE + MPC5744P_IRCOSC_OFFSET);
 
     /* Peripherals */
     for (i = 0; i < MPC5744P_NUM_LINFLEXD; i++) {
+        /* The baud clock is HALFSYS_CLK (Figure 13-3) */
+        qdev_connect_clock_in(DEVICE(&s->linflexd[i]), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "halfsys-clk"));
         if (!sysbus_realize(SYS_BUS_DEVICE(&s->linflexd[i]), errp)) {
             return;
         }
@@ -968,19 +1010,31 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcu), 0, MPC5744P_PCU_BASE);
 
+    for (i = 0; i < MPC5744P_NUM_PLATFORM; i++) {
+        if (!sysbus_realize(SYS_BUS_DEVICE(&s->platform[i]), errp)) {
+            return;
+        }
+        sysbus_mmio_map(SYS_BUS_DEVICE(&s->platform[i]), 0,
+                        mpc5744p_platform[i].base);
+    }
+
     /*
-     * WKPU: on the chip its NMI goes through the FCCU to the core (7.14);
-     * here the critical and machine check requests go straight to the
-     * core's inputs. The core model has no NMI input: see Open items.
+     * WKPU: its NMI goes through the FCCU to p_nmi_b (Addendum 3.7.5);
+     * the critical and machine check requests go to p_critint_b and
+     * p_mcp_b (72.5.1)
      */
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->wkpu), errp)) {
         return;
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->wkpu), 0, MPC5744P_WKPU_BASE);
+    qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "nmi", 0,
+        qemu_allocate_irq(mpc5744p_nmi_in, s, MPC5744P_NMI_WKPU));
+    qdev_connect_gpio_out_named(DEVICE(&s->mc_me), "mode-requested", 0,
+        qemu_allocate_irq(mpc5744p_nmi_in, s, MPC5744P_NMI_UNMASK));
     qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "critical", 0,
         qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_CINT));
     qdev_connect_gpio_out_named(DEVICE(&s->wkpu), "machine-check", 0,
-        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_MCK));
+        qdev_get_gpio_in(DEVICE(s->cpu), PPCE500_INPUT_E200_MCP));
 
     /*
      * CMU_0-4 against IRCOSC, monitoring the clocks of Table 13-6:
@@ -1022,6 +1076,11 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         }
     }
 
+    /* PIT_0 and STM_0 run on PBRIDGEx_CLK (Figure 13-3, 7.9.1) */
+    qdev_connect_clock_in(DEVICE(&s->pit), "clk",
+                          qdev_get_clock_out(DEVICE(&s->cgm), "pbridge-clk"));
+    qdev_connect_clock_in(DEVICE(&s->stm), "clk",
+                          qdev_get_clock_out(DEVICE(&s->cgm), "pbridge-clk"));
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->pit), errp)) {
         return;
     }
@@ -1188,8 +1247,8 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
 
     /*
      * DSPI_0-3 (Addendum 2.4.9: 8, 8, 4 and 4 PCS), clocked by
-     * PBRIDGEx_CLK (Figure 2-8), which is IRCOSC until MC_CGM is
-     * modelled; five vectors each, nine apart (Table 7-16)
+     * PBRIDGEx_CLK (Figure 2-8); five vectors each, nine apart
+     * (Table 7-16)
      */
     for (i = 0; i < MPC5744P_NUM_DSPI; i++) {
         static const hwaddr dspi_base[MPC5744P_NUM_DSPI] = {
@@ -1203,7 +1262,9 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         qdev_prop_set_uint8(DEVICE(spi), "num-pcs", i < 2 ? 8 : 4);
         object_property_set_link(OBJECT(spi), "siul2", OBJECT(&s->siul2),
                                  &error_abort);
-        qdev_connect_clock_in(DEVICE(spi), "clk", s->ircosc);
+        qdev_connect_clock_in(DEVICE(spi), "clk",
+                              qdev_get_clock_out(DEVICE(&s->cgm),
+                                                 "pbridge-clk"));
         if (!sysbus_realize(spi, errp)) {
             return;
         }

@@ -25,6 +25,7 @@
 #define NOVF0       0x40000000
 #define NLOCK0      0x80000000
 #define NDSS_CRIT   0x20000000
+#define NDSS_MCHK   0x40000000
 #define NWRE0       0x10000000
 #define NREE0       0x04000000
 #define NFEE0       0x02000000
@@ -61,6 +62,22 @@ static void test_nmi(void)
     qtest_quit(qts);
 }
 
+/*
+ * NDSS0 = 10 asks for a machine check (72.4.2), which goes to the
+ * core's p_mcp_b; it does not reset the chip
+ */
+static void test_machine_check(void)
+{
+    QTestState *qts = qtest_init("-M devkit-mpc5744p");
+
+    qtest_writel(qts, NCR, NDSS_MCHK | NREE0);
+    qtest_set_irq_in(qts, WKPU_PATH, "nmi-pad", 0, 1);
+    g_assert_cmphex(qtest_readl(qts, NSR), ==, NIF0);
+    /* NCR is cleared by a reset: still set, so there was none */
+    g_assert_cmphex(qtest_readl(qts, NCR), ==, NDSS_MCHK | NREE0);
+    qtest_quit(qts);
+}
+
 static void test_lock(void)
 {
     QTestState *qts = qtest_init("-M devkit-mpc5744p");
@@ -79,6 +96,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     qtest_add_func("/mpc5744p-wkpu/nmi", test_nmi);
+    qtest_add_func("/mpc5744p-wkpu/machine-check", test_machine_check);
     qtest_add_func("/mpc5744p-wkpu/lock", test_lock);
     return g_test_run();
 }

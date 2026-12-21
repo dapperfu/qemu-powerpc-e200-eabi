@@ -454,6 +454,25 @@ static void ppce500_set_irq(void *opaque, int pin, int level)
             trace_ppc_irq_set_state("debug pin", level);
             ppc_set_irq(cpu, PPC_INTERRUPT_DEBUG, level);
             break;
+        case PPCE500_INPUT_E200_MCP:
+            /*
+             * e200 fork: p_mcp_b, transition sensitive and masked by
+             * HID0[EMCP]; an asynchronous machine check that sets
+             * MCSR[MCP] at once (e200z4RM 13.3.9.8, 5.7.2.1.3)
+             */
+            if (level && (env->spr[SPR_HID0] & HID0_E200_EMCP)) {
+                trace_ppc_irq_set_state("machine check pin", level);
+                env->spr[SPR_BOOKE_MCSR] |= MCSR_E200_MCP;
+                ppc_set_irq(cpu, PPC_INTERRUPT_MCK, 1);
+            }
+            break;
+        case PPCE500_INPUT_E200_NMI:
+            /* e200 fork: p_nmi_b, transition sensitive (13.3.9.3) */
+            if (level) {
+                trace_ppc_irq_set_state("NMI pin", level);
+                ppc_set_irq(cpu, PPC_INTERRUPT_NMI, 1);
+            }
+            break;
         default:
             g_assert_not_reached();
         }

@@ -7,8 +7,9 @@
  *
  * The test is the firmware: it routes DSPI_2 to PA0 (SCK), PA1 (SOUT),
  * PA2 (SIN, IMCR47) and PA3 (CS0) as MPC5744PRM Table 4-9 allows, and
- * drives the module through its registers. The protocol clock is IRCOSC,
- * 16 MHz, so with PBR = 2 and BR = 2 SCK runs at 4 MHz.
+ * drives the module through its registers. The protocol clock is
+ * PBRIDGEx_CLK, which out of reset is IRCOSC / 2 = 8 MHz (MPC5744PRM 13.4),
+ * so with PBR = 2 and BR = 2 SCK runs at 2 MHz.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -259,9 +260,9 @@ static void test_dma(void)
 }
 
 /*
- * A frame of 8 bits with PBR = 2, BR = 2 (SCK 4 MHz, 125 ns a half
- * period) and every delay at its least, 2 clocks or 125 ns (Table 49-3):
- * tCSC + 15 half periods + tASC = 2125 ns
+ * A frame of 8 bits with PBR = 2, BR = 2 (SCK 2 MHz, 250 ns a half
+ * period) and every delay at its least, 2 clocks or 250 ns (Table 49-3):
+ * tCSC + 15 half periods + tASC = 4250 ns
  */
 static void test_timing(void)
 {
@@ -270,20 +271,20 @@ static void test_timing(void)
     master(qts, ctar(8, 0, 0, 0, 0));
     run(qts);
     qtest_writel(qts, PUSHR, CMD_PCS0 | 0xa5);
-    qtest_clock_step(qts, 2100);
+    qtest_clock_step(qts, 4200);
     g_assert_false(qtest_readl(qts, SR) & SR_TCF);
     qtest_clock_step(qts, 50);
     g_assert_true(qtest_readl(qts, SR) & SR_TCF);
 
-    /* BR = 128 (0b0111): SCK 62.5 kHz, 8 bits take 120 us and more */
+    /* BR = 128 (0b0111): SCK 31.25 kHz, 8 bits take 240 us and more */
     qtest_writel(qts, SR, SR_TCF);
     qtest_writel(qts, MCR, MCR_MSTR | MCR_PCSIS0 | MCR_HALT);
     qtest_writel(qts, CTAR(0), ctar(8, 0, 0, 0, 7));
     run(qts);
     qtest_writel(qts, PUSHR, CMD_PCS0 | 0xa5);
-    qtest_clock_step(qts, 100000);
+    qtest_clock_step(qts, 200000);
     g_assert_false(qtest_readl(qts, SR) & SR_TCF);
-    qtest_clock_step(qts, 30000);
+    qtest_clock_step(qts, 60000);
     g_assert_true(qtest_readl(qts, SR) & SR_TCF);
     qtest_quit(qts);
 }

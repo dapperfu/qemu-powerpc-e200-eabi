@@ -18,6 +18,7 @@
 
 #include "qemu/osdep.h"
 #include "libqtest.h"
+#include "mpc5744p-clocks.h"
 #include "qobject/qdict.h"
 
 #define LINFLEXD0   0xFBE84000      /* serial0: OpenSDA on Rev. E1 */
@@ -543,6 +544,8 @@ static QTestState *start_lin(int *sock_fd, bool echo)
     qtest_writel(qts, SWT0_SR, 0xC520);
     qtest_writel(qts, SWT0_SR, 0xD928);
     qtest_writel(qts, SWT0_CR, 0xFF00010A);
+    /* The baud clock, HALFSYS_CLK, at the 80 MHz of the LIN examples */
+    mpc5744p_system160mhz(qts);
     return qts;
 }
 

@@ -146,7 +146,7 @@ static inline void irq_disable(void)
  */
 enum {
     EXC_CRITICAL = 0,   /* fatal: CSRR0/1 */
-    EXC_MCHECK = 1,     /* fatal: MCSRR0/1 */
+    EXC_MCHECK = 1,     /* MCSRR0/1, through SRR0/1 */
     EXC_DSI = 2,
     EXC_ISI = 3,
     EXC_EXTERNAL = 4,   /* the INTC, through __intc_vectors */
@@ -206,6 +206,7 @@ static inline void intc_install(unsigned vec, isr_fn isr, unsigned pri)
 /* devkit_lib.c: the LINFlexD_0 console and the checks */
 #define POLL_LIMIT          1000000
 #define EXIT_UART_STUCK     0x7f
+#define EXIT_CLOCK_STUCK    0x7e
 #define LINSR_LINS(v)       (((v) >> 12) & 0xf)     /* bits 16-19 */
 #define LINS_IDLE           0x2
 
@@ -216,6 +217,13 @@ void uart_init(void);
 void uart_puts(const char *s);
 void uart_puthex(uint32_t v);
 uint32_t linflexd0_lins(void);
+/*
+ * Bring the clocks up as the NXP examples' system160mhz() does (13.5.1.4):
+ * system clock PLL1 at 160 MHz, PBRIDGEx_CLK 40 MHz, HALFSYS_CLK 80 MHz.
+ * uart_init() sets its baud for the reset clocks, so an image that uses
+ * the console does not call this.
+ */
+void system160mhz(void);
 /* Print one line "ok" or "FAIL"; a FAIL counts in failures */
 void check_eq(const char *what, uint32_t got, uint32_t want);
 
