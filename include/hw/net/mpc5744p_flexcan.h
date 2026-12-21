@@ -66,6 +66,18 @@ struct MPC5744PFlexCANState {
 
     /* Registers as 32-bit words, indexed by offset / 4 */
     uint32_t regs[MPC5744P_FLEXCAN_NUM_REGS];
+
+    /*
+     * Buffer locking (MPC5607BRM 25.5.7.3): the buffer whose C/S word was
+     * read last (-1: none), the buffers read and unlocked since a frame
+     * last went in, and the frame (with the buffer that sent it, or -1)
+     * waiting in the serial message buffer for the locked one.
+     */
+    int32_t locked;
+    uint64_t serviced;
+    bool smb_full;
+    int32_t smb_skip;
+    qemu_can_frame smb;
 };
 
 #endif
