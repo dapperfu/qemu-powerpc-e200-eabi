@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Build powerpc-vle-qemu.deb with "make deb" and keep it as an artifact.
+# Build qemu_<branch>_<YYYYMMDDHHMMSS>.deb with "make deb" and keep it as an artifact.
 #
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 
@@ -40,19 +40,26 @@ jobs:
       - name: Build the package
         run: >
           make deb
+          DEB_BRANCH="$GITHUB_REF_NAME"
           DEB_MAINTAINER="$GITHUB_REPOSITORY_OWNER
           <$GITHUB_REPOSITORY_OWNER@users.noreply.github.com>"
 
+      # The name holds the build time: find it once for the steps below.
+      - name: Find the package
+        run: |
+          deb=$(ls qemu_*.deb)
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+
       - name: Show the package
         run: |
-          dpkg-deb --info powerpc-vle-qemu.deb
-          dpkg-deb --contents powerpc-vle-qemu.deb
+          dpkg-deb --info "$DEB"
+          dpkg-deb --contents "$DEB"
 
       # Install it the way a user would, so that a wrong Depends line or a
       # missing firmware file fails here and not on somebody's machine.
       - name: Install and run the package
         run: |
-          sudo apt-get install -y ./powerpc-vle-qemu.deb
+          sudo apt-get install -y "./$DEB"
           qemu=/opt/e200-toolchain/bin/qemu-system-e200
           $qemu --version
           $qemu -machine help | grep devkit-mpc5744p
@@ -60,5 +67,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: powerpc-vle-qemu-deb
-          path: powerpc-vle-qemu.deb
+          path: ${{ env.DEB }}
           if-no-files-found: error
