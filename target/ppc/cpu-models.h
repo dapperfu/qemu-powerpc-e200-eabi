@@ -178,13 +178,11 @@ enum {
     CPU_POWERPC_e200z425n3         = 0xE2000109,
     CPU_POWERPC_e200z425Bn3        = 0xE200010A,
     CPU_POWERPC_e200z4256n3        = 0xE200010B,
-    CPU_POWERPC_e200z4201n3        = 0xE200010D,
     CPU_POWERPC_e200z6             = 0xE200010F,
     CPU_POWERPC_e200z6vle          = 0xE2000110,
     CPU_POWERPC_e200z759n3         = 0xE2000111,
     CPU_POWERPC_e200z760           = 0xE2000112,
     CPU_POWERPC_e200z710n3         = 0xE2000113,
-    CPU_POWERPC_e200z7260n3        = 0xE2000114,
     /* MPC85xx microcontrollers */
 #define CPU_POWERPC_MPC8533_v10      CPU_POWERPC_e500v2_v21
 #define CPU_POWERPC_MPC8533_v11      CPU_POWERPC_e500v2_v22
