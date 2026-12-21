@@ -3338,6 +3338,218 @@ POWERPC_FAMILY(e200z210n3)(ObjectClass *oc, const void *data)
                  POWERPC_FLAG_BUS_CLK | POWERPC_FLAG_E200;
 }
 
+/*
+ * SPRs of the S32R274 and S32R372 cores.
+ *
+ * References:
+ *   S32R274RM Rev. 5.1 (2021-06), p. 347-350 (PDF 357-360), Table 14-2.
+ *   S32R372RM Rev. 3.2 (2018-11), p. 283-287 (PDF 291-295), Table 13-2.
+ *
+ * Both tables list the same set for e200z4201n3 and e200z7260n3, except
+ * SVR (1023), which only the z7 cores have (note 5 of either table); that
+ * one comes from the CPU class (POWERPC_SVR_E200). There is no TIR,
+ * USPRG0, SIR, TBL/TBU, DEC, TCR or TSR. DMEMCFG0 (694) is not in the
+ * tables but is described with the local memory (S32R274RM p. 424 and
+ * p. 502 (PDF 434, 512), S32R372RM p. 361 (PDF 369)).
+ *
+ * Neither manual gives the value of a read-only configuration register
+ * (L1CFG0/1, MMUCFG, MPU0CFG and PVR are "-" in S32R274RM Table 14-3, p.
+ * 351-352 (PDF 361-362)), so they read 0. The MPU (MAS0-3, MPU0CSR0) is
+ * storage only and memory is untranslated, as on the e200z4251n3.
+ */
+static void register_e200_s32r_sprs(CPUPPCState *env)
+{
+    spr_register(env, SPR_BOOKE_CSRR0, "CSRR0",
+                 SPR_NOACCESS, SPR_NOACCESS,
+                 &spr_read_generic, &spr_write_generic,
+                 0x00000000);
+    spr_register(env, SPR_BOOKE_CSRR1, "CSRR1",
+                 SPR_NOACCESS, SPR_NOACCESS,
+                 &spr_read_generic, &spr_write_generic,
+                 0x00000000);
+    register_e200_rw(env, SPR_BOOKE_DEAR, "DEAR");
+    register_e200_rw(env, SPR_BOOKE_ESR, "ESR");
+    spr_register(env, SPR_BOOKE_IVPR, "IVPR",
+                 SPR_NOACCESS, SPR_NOACCESS,
+                 &spr_read_generic, &spr_write_excp_prefix,
+                 0x00000000);
+    spr_register(env, SPR_BOOKE_PID, "PID0",
+                 SPR_NOACCESS, SPR_NOACCESS,
+                 &spr_read_generic, &spr_write_booke_pid,
+                 0x00000000);
+    /* DBSR resets to 0x1000_0000 (S32R274RM Table 14-3, p. 351) */
+    spr_register(env, SPR_BOOKE_DBSR, "DBSR",
+                 SPR_NOACCESS, SPR_NOACCESS,
+                 &spr_read_generic, &spr_write_clear,
+                 0x10000000);
+    register_e200_rw(env, SPR_BOOKE_DBCR0, "DBCR0");
+    register_e200_rw(env, SPR_BOOKE_DBCR1, "DBCR1");
+    register_e200_rw(env, SPR_BOOKE_DBCR2, "DBCR2");
+    register_e200_rw(env, SPR_BOOKE_IAC1, "IAC1");
+    register_e200_rw(env, SPR_BOOKE_IAC2, "IAC2");
+    register_e200_rw(env, SPR_BOOKE_DAC1, "DAC1");
+    register_e200_rw(env, SPR_BOOKE_DAC2, "DAC2");
+    register_e200_rw(env, SPR_BOOKE_DSRR0, "DSRR0");
+    register_e200_rw(env, SPR_BOOKE_DSRR1, "DSRR1");
+    register_e200_common_sprs(env, 0x00000000, 0x00000000);
+    spr_register(env, SPR_Exxx_NPIDR, "NPIDR",
+                 &spr_read_generic, &spr_write_generic,
+                 &spr_read_generic, &spr_write_generic,
+                 0x00000000);
+    register_e200_rw(env, SPR_E200_DAC3, "DAC3");
+    register_e200_rw(env, SPR_E200_DAC4, "DAC4");
+    register_e200_rw(env, SPR_E200_DBCR7, "DBCR7");
+    register_e200_rw(env, SPR_E200_DBCR8, "DBCR8");
+    register_e200_rw(env, SPR_E200_DDEAR, "DDEAR");
+    register_e200_rw(env, SPR_E200_DVC1U, "DVC1U");
+    register_e200_rw(env, SPR_E200_DVC2U, "DVC2U");
+    register_e200_ro(env, SPR_E200_EDBRAC0, "EDBRAC0", 0x00000000);
+    register_e200_rw(env, SPR_BOOKE_MAS0, "MAS0");
+    register_e200_rw(env, SPR_BOOKE_MAS1, "MAS1");
+    register_e200_rw(env, SPR_BOOKE_MAS2, "MAS2");
+    register_e200_rw(env, SPR_BOOKE_MAS3, "MAS3");
+    register_e200_ro(env, SPR_E200_MPU0CFG, "MPU0CFG", 0x00000000);
+    register_e200_ro(env, SPR_E200_DMEMCFG0, "DMEMCFG0", 0x00000000);
+    register_e200_ro(env, SPR_MMUCFG, "MMUCFG", 0x00000000);
+    register_e200_rw(env, SPR_E200_MPU0CSR0, "MPU0CSR0");
+    register_e200_rw(env, SPR_Exxx_L1FINV0, "L1FINV0");
+
+    env->dcache_line_size = 32;
+    env->icache_line_size = 32;
+    /*
+     * IVPR[0:23] || fixed offsets 0x00-0xB0, no IVORs.
+     * References:
+     *   S32R274RM Rev. 5.1, p. 397-406 (PDF 407-416), 15.9.5.1-15.9.5.12.
+     *   S32R274RM Rev. 5.1, p. 474-483 (PDF 484-493), 16.8.5.1-16.8.5.12.
+     *   S32R372RM Rev. 3.2, p. 338-347 (PDF 346-355), 14.8.5.1-14.8.5.12.
+     */
+    init_excp_e200_fixed(env);
+    ppce500_irq_init(env_archcpu(env));
+}
+
+/*
+ * The S32R274 and S32R372 computation cores (Core_1, Core_2): dual-issue
+ * VLE only, 64-bit GPRs with SPE2 and EFPU2, 24-entry MPU, 16 KB I- and
+ * D-cache, 64 KB DMEM.
+ *
+ * References:
+ *   S32R274RM Rev. 5.1 (2021-06), p. 338-339 (PDF 348-349), 14.2, Table
+ *     14-1 ("Book E support: No"; "base PowerISA 2.06 fixed-length 32-bit
+ *     instruction set is not directly supported").
+ *   S32R372RM Rev. 3.2 (2018-11), p. 275-277 (PDF 283-285), 13.2, Table
+ *     13-1.
+ */
+static void init_proc_e200z7260n3(CPUPPCState *env)
+{
+    register_e200_s32r_sprs(env);
+}
+
+POWERPC_FAMILY(e200z7260n3)(ObjectClass *oc, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+    PowerPCCPUClass *pcc = POWERPC_CPU_CLASS(oc);
+
+    dc->desc = "e200z7260n3 core";
+    pcc->init_proc = init_proc_e200z7260n3;
+    pcc->check_pow = check_pow_hid0;
+    pcc->check_attn = check_attn_none;
+    /*
+     * SPE2 marks the APU; QEMU decodes SPE 1.1 and EFPU2 only so far, so
+     * the SPE2-only encodings still raise an illegal instruction.
+     */
+    pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
+                       PPC_SPE | PPC_SPE_SINGLE |
+                       PPC_WRTEE | PPC_RFDI | PPC_RFMCI |
+                       PPC_CACHE | PPC_CACHE_LOCK | PPC_CACHE_ICBI |
+                       PPC_CACHE_DCBZ | PPC_MEM_SYNC | PPC_MEM_EIEIO;
+    pcc->insns_flags2 = PPC2_ATOMIC_ISA206 | PPC2_VLE | PPC2_VLE_ONLY |
+                        PPC2_EFPU2 | PPC2_SPE2;
+    /*
+     * The MSR fields the core names when it takes an interrupt: SPV, WE,
+     * CE, EE, PR, FP, ME, FE0, DE, FE1, IS, DS, PMM, RI. No UCLE.
+     * References:
+     *   S32R274RM Rev. 5.1, p. 474 (PDF 484), Table 16-18.
+     *   S32R372RM Rev. 3.2, p. 338 (PDF 346), 14.8.5.1.
+     */
+    pcc->msr_mask = (1ull << MSR_SPE) |
+                    (1ull << MSR_POW) |
+                    (1ull << MSR_CE) |
+                    (1ull << MSR_EE) |
+                    (1ull << MSR_PR) |
+                    (1ull << MSR_FP) |
+                    (1ull << MSR_ME) |
+                    (1ull << MSR_FE0) |
+                    (1ull << MSR_DE) |
+                    (1ull << MSR_FE1) |
+                    (1ull << MSR_IR) |
+                    (1ull << MSR_DR) |
+                    (1ull << MSR_PMM) |
+                    (1ull << MSR_RI);
+    pcc->mmu_model = POWERPC_MMU_REAL;
+    pcc->excp_model = POWERPC_EXCP_BOOKE;
+    pcc->bus_model = PPC_FLAGS_INPUT_BookE;
+    pcc->bfd_mach = bfd_mach_ppc_860;
+    pcc->flags = POWERPC_FLAG_SPE | POWERPC_FLAG_CE | POWERPC_FLAG_DE |
+                 POWERPC_FLAG_PMM | POWERPC_FLAG_BUS_CLK |
+                 POWERPC_FLAG_E200;
+}
+
+/*
+ * S32R274 Main Core_0: dual-issue VLE only, 32-bit GPRs, EFPU2, no SPE2,
+ * 24-entry MPU, 8 KB I-cache and 4 KB D-cache, 64 KB DMEM. Its checker,
+ * the e200z419 Checker Core_0s, has no bus and runs no code of its own
+ * (14.15), so it is not a CPU here.
+ *
+ * Reference: S32R274RM Rev. 5.1 (2021-06), p. 337-339 (PDF 347-349),
+ *   14.1-14.3, Table 14-1; p. 346 (PDF 356), 14.15.
+ */
+static void init_proc_e200z4201n3(CPUPPCState *env)
+{
+    register_e200_s32r_sprs(env);
+}
+
+POWERPC_FAMILY(e200z4201n3)(ObjectClass *oc, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(oc);
+    PowerPCCPUClass *pcc = POWERPC_CPU_CLASS(oc);
+
+    dc->desc = "e200z4201n3 core";
+    pcc->init_proc = init_proc_e200z4201n3;
+    pcc->check_pow = check_pow_hid0;
+    pcc->check_attn = check_attn_none;
+    pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
+                       PPC_SPE_SINGLE |
+                       PPC_WRTEE | PPC_RFDI | PPC_RFMCI |
+                       PPC_CACHE | PPC_CACHE_LOCK | PPC_CACHE_ICBI |
+                       PPC_CACHE_DCBZ | PPC_MEM_SYNC | PPC_MEM_EIEIO;
+    pcc->insns_flags2 = PPC2_ATOMIC_ISA206 | PPC2_VLE | PPC2_VLE_ONLY |
+                        PPC2_EFPU2;
+    /*
+     * The core names the same MSR fields as the z7 (Table 15-21, p. 397
+     * (PDF 407)). SPV is left out: the core has no SPE2 and 32-bit GPRs
+     * (Table 14-1), and QEMU would take MSR[SPE] as 64-bit GPRs.
+     */
+    pcc->msr_mask = (1ull << MSR_POW) |
+                    (1ull << MSR_CE) |
+                    (1ull << MSR_EE) |
+                    (1ull << MSR_PR) |
+                    (1ull << MSR_FP) |
+                    (1ull << MSR_ME) |
+                    (1ull << MSR_FE0) |
+                    (1ull << MSR_DE) |
+                    (1ull << MSR_FE1) |
+                    (1ull << MSR_IR) |
+                    (1ull << MSR_DR) |
+                    (1ull << MSR_PMM) |
+                    (1ull << MSR_RI);
+    pcc->mmu_model = POWERPC_MMU_REAL;
+    pcc->excp_model = POWERPC_EXCP_BOOKE;
+    pcc->bus_model = PPC_FLAGS_INPUT_BookE;
+    pcc->bfd_mach = bfd_mach_ppc_860;
+    pcc->flags = POWERPC_FLAG_CE | POWERPC_FLAG_DE | POWERPC_FLAG_PMM |
+                 POWERPC_FLAG_BUS_CLK | POWERPC_FLAG_E200;
+}
+
 enum fsl_e500_version {
     fsl_e500v1,
     fsl_e500v2,

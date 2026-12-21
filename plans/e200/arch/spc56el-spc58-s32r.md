@@ -9,8 +9,8 @@ Part of the expansion's architecture matrix (brief section 6,
 | --- | --- | --- |
 | MCU-021 | SPC56EL60 | Architecture established from RM0032; implementation NOT ASSESSED |
 | MCU-022 | SPC58NH92 | Architecture established from RM0452; HSM BLOCKED; implementation NOT ASSESSED |
-| MCU-017 | S32R274 | BLOCKED (no readable manual) |
-| MCU-018 | S32R372 | BLOCKED (no document at all) |
+| MCU-017 | S32R274 | Architecture established from S32R274RM; implementation NOT ASSESSED |
+| MCU-018 | S32R372 | Architecture established from S32R372RM; implementation NOT ASSESSED |
 
 No code is changed by this record. It says what the manuals on hand
 establish and what they do not. Nothing here comes from another part's
@@ -484,33 +484,520 @@ None. DS12304 p.6 refers to an errata sheet; none is in
 
 ---
 
-## MCU-017 S32R274 — BLOCKED
+## MCU-017 S32R274
 
-| Field (brief §20) | Entry |
+### Identity and document coverage
+
+| Cite as | Manifest doc_id | Document | Revision | Date | Manifest SHA-256 (prefix) |
+| --- | --- | --- | --- | --- | --- |
+| S32R274RM | S32R274RM | NXP S32R274/S32R264 Series Reference Manual, set of addendum S32R274RMAD Rev. 1 and RM Rev. 5 (09/2019) | Rev. 5.1 (set) | 2021-06 | `3fd78ed02a24` |
+
+The PDF holds the addendum on PDF pages 1-10 and the manual from PDF
+page 11; in the manual printed page = PDF page - 10. Both are given as
+"p.N (PDF M)". The addendum (PDF 4, Table 1-1) only corrects the AFE
+initialisation and AFE_ADCCTRL1[MM_BYP]; nothing below is affected.
+
+The manual covers S32R274 and S32R264. S32R264 drops the SD-ADCs and
+DAC and has an AFE PLL in place of the SDPLL (§2.1.2, p.124 (PDF 134)).
+This record is for S32R274. Table 2-1 lists two grades: S32R274K and
+S32R274J (p.124 (PDF 134)).
+
+The memory map, interrupt sources, DMAMUX sources, fault map and DCF
+records exist only as embedded xlsx files. They are cited as
+"attachment <file>, sheet <name>". Revisions per Title sheet:
+- `S32R274_Memory_map_Rev15.xlsx`: Rev. 15.
+- `S32R274_Interrupt_sheet_Rev8.xlsx`: Rev. 8, 2017-04-06.
+- `S32R274_UTest_Memory_Map_DCF_Rev11.xlsx`: Rev. 11, 2016-12-10.
+
+The truncated "Rev 4" download (baseline D-002) has been removed from
+e200_references and replaced by this file.
+
+Not on hand: S32R274 data sheet, safety manual, errata, and separate
+core reference manuals. Chapters 14-16 are the only core description.
+
+### Cores
+
+| Core | Type | Other name | INTC processor | MC_ME control | Source |
+| --- | --- | --- | --- | --- | --- |
+| Main Core_0 | e200z4201n3 | z4a | 0 | CCTL1 / CADDR1 | §14.1 p.337 (PDF 347); Table 9-1 p.237 (PDF 247); §67.3.56, §67.3.59 p.3509-3514 (PDF 3519-3524) |
+| Checker Core_0s | e200z419 | — | — | — (lockstep with Core_0) | §14.1, §14.15 p.346 (PDF 356) |
+| Main Core_1 | e200z7260n3 | z7a | 1 | CCTL2 / CADDR2 | §14.1; Table 14-2 note 5 p.350 (PDF 360); §67.3.57, §67.3.60 |
+| Main Core_2 | e200z7260n3 | z7b | 2 | CCTL3 / CADDR3 | same; §67.3.58, §67.3.61 |
+
+- **Core_0 name conflict.** The manual uses three names for Core_0:
+  - "e200z4201n3" in chapters 14-15;
+  - "e200z420" in Table 2-1;
+  - "e200z420n3" in Table 9-1.
+
+  This record uses e200z4201n3, from the chapters that define it
+  (A-017-2).
+- **Checker Core_0s.** It runs two-cycle delayed lockstep with Core_0
+  (§2.1.2, p.121 (PDF 131)). It has no system bus, no caches and no
+  local memory, and cannot run code on its own (§14.15).
+- **Lockstep.** Core_1 and Core_2 have none (§14.1).
+- **Boot core.** Selected by the DCF:
+  - `dcl_soc_conf_1` bit "Default_core": 0 = Z4, 1 = Z7a.
+  - Its sibling bit "Lock_stp_en" enables lockstep.
+  - Sources: DCF attachment, sheet "Reg Bit Description";
+    SSCM_UOPS[BOOT_CORE] and [LOCK_STEP_EN], Table 64-3 p.3363 (PDF
+    3373).
+  - The "UTEST DCF Clients" sheet gives the client's reset value as
+    0x005F9801. Default_core is 0 (Z4) whichever end the bit position
+    counts from. Lock_stp_en depends on that bit order: UNKNOWN
+    (A-017-3).
+
+### ISA
+
+From §14.2-§14.3 and Table 14-1 (p.338-339 (PDF 348-349)):
+
+- **All cores.** Power ISA 2.06 VLE, dual issue. "The base PowerISA 2.06
+  fixed-length 32-bit instruction set is not directly supported."
+  Table 14-1: "Book E support: No" for all three core types. All have
+  EFPU2.
+- **e200z7260n3.** SPE2 and 64-bit GPRs.
+- **e200z4201n3 and e200z419.** 32-bit GPRs and no SPE2.
+- **SPRs.** Table 14-2, p.347-350 (PDF 357-360): MAS0-MAS3
+  (624-627), MPU0CFG (692), MMUCFG (1015). SVR (1023) exists on the
+  z7 cores only and mirrors SPT_COREn_VER_EVT.
+
+### MPU, caches, local memory, endianness
+
+| Item | e200z4201n3 (Core_0) | e200z7260n3 (Core_1, Core_2) | Source |
+| --- | --- | --- | --- |
+| MMU | None: MMUCFG[NTLBS]=00 | None | p.409 (PDF 419); p.487 (PDF 497) |
+| Core MPU | 24 entries (6 I, 12 D, 6 shared), MAS0-3 | same | Table 14-1; §15.10, §16.9 |
+| I-cache / D-cache | 8 KB / 4 KB, 2-way | 16 KB / 16 KB, 2-way | Table 14-1; §14.11 p.345 (PDF 355) |
+| DMEM | 64 KB at 0x5080_0000 | 64 KB at 0x5081_0000 (Core_1), 0x5082_0000 (Core_2) | §14.12; memory map attachment, sheet "System_memory_map" ("D-MEM core_0/1/2") |
+| DMEM slave wait states | 1 | 2 | §14.12 p.345 (PDF 355) |
+
+Endianness: UNKNOWN, not stated in chapters 14-16 (A-017-4).
+
+### Reset state and exception vectors
+
+- **Reset state.** Table 14-3 (p.351-352 (PDF 361-362)) gives:
+  - PC = p_rstbase[0:29] || 2'b001;
+  - MSR = 0;
+  - PIR = 0x000000 || p_cpuid[0:7];
+  - PVR and SVR as "—".
+- **PVR, SVR and the PIR value per core.** Not given (A-017-1).
+- **Exception vectors.** These are IVPR[0:23] || fixed offset. The
+  same table is in both the z4 chapter (§15.9.5, p.397-406 (PDF
+  407-416)) and the z7 chapter (§16.8.5, p.474-483 (PDF 484-493)):
+  - Critical input: 0x00
+  - Machine check: 0x10
+  - DSI: 0x20
+  - ISI: 0x30
+  - External input: 0x40
+  - Alignment: 0x50
+  - Program: 0x60
+  - Performance monitor: 0x70
+  - System call: 0x80
+  - Debug: 0x90
+  - EFP data: 0xA0
+  - EFP round: 0xB0
+- **Non-autovectored mode.** Critical and external input can instead
+  use the p_voffset form.
+- **Conflict.** The interrupt attachment lists Debug at 0x00F0
+  (A-017-5).
+
+### Memory map
+
+Attachment S32R274_Memory_map_Rev15.xlsx, sheet "System_memory_map":
+
+| Range | Contents |
 | --- | --- |
-| 1. Microcontroller | MCU-017 S32R274 |
-| 2. Affected core / peripheral | Entire SoC: core identification, ISA, memory map, every peripheral, interrupt map, reset and boot, clocks, DMA, safety, debug |
-| 3. Missing capability | All of the matrix fields in brief §6 |
-| 4. Missing document | A complete, readable S32R274 reference manual. The file on hand, `chips/S32R274 Series Reference Manual Rev 4 (truncated download) [S32R274RM].pdf`, is truncated (manifest; baseline D-002): its linearisation dictionary declares 24386406 bytes, the file has 9754745, and Poppler cannot open it. No S32R274 data sheet or errata is on hand |
-| 5. Manufacturer number / revision | "S32R274RM", "Rev 4" come only from the file name and the submodule README, which is UNRELATED metadata; no readable document on hand states them. Treat as unverified |
-| 6. Why available documentation is insufficient | No readable page of any S32R274 document exists in the reference set. A full-text search of every PDF in `e200_references/` for "S32R" found no occurrence in any document Poppler can read. Facts from MPC57xx manuals are not carried over: the brief and the baseline forbid treating parts as equivalent |
-| 7. Dependent work | CPU model selection, machine definition, memory map, all device models, boot tests and SIL integration for S32R274 |
-| 8. Status | BLOCKED |
-| 9. Unblocks when | A complete copy of the S32R274 reference manual (and preferably data sheet and errata) is added to `e200_references/` and recorded in the manifest |
+| 0x0040_0000-0x0040_3FFF | UTest block (DCF records) |
+| 0x0080_0000-0x0080_FFFF | EEPROM (data flash) blocks, 4 × 16 KB; the sheet orders them 0, 2, 1, 3 by address |
+| 0x00A0_0000-0x00A0_7FFF | CSE2 flash blocks 0-1 |
+| 0x00F9_8000-0x00FF_FFFF | Flash blocks 0-7; boot locations 0-3 at 0x00F9_8000, 0x00F9_C000, 0x00FA_0000, 0x00FB_0000 |
+| 0x0100_0000-0x0117_FFFF | Code flash blocks 8-13 (6 × 256 KB); boot locations 4-7 at 0x0100_0000, 0x0104_0000, 0x0108_0000, 0x010C_0000 |
+| 0x08F9_8000-0x08FF_FFFF | Mirror of 0x00F9_8000-0x00FF_FFFF |
+| 0x0900_0000-0x0917_FFFF | Mirror of 0x0100_0000-0x0117_FFFF |
+| 0x4000_0000-0x4017_FFFF | SRAM, 1.5 MB in banks 0-7 (4 × 128 KB, 4 × 256 KB); bank 7 at 0x4014_0000 is overlay-enabled |
+| 0x5080_0000 / 0x5081_0000 / 0x5082_0000 | DMEM Core_0 / Core_1 / Core_2, 64 KB each |
+| 0xF800_0000 | AIPS_1 (PBRIDGE_B) |
+| 0xFC00_0000 | AIPS_0 |
+| 0xFFFF_C000 | BAM ROM, 8 KB (Table 8-2 p.225 (PDF 235)) |
 
-## MCU-018 S32R372 — BLOCKED
+Totals: 2 MB flash with 64 KB EEPROM emulation; 1.5 MB SRAM (Table 2-1).
 
-| Field (brief §20) | Entry |
+### Peripherals
+
+Attachment S32R274_Memory_map_Rev15.xlsx, sheet "Peripheral_map". All
+slots are 16 KB. Names are as printed, apart from the sheet typos
+noted below.
+
+| Block | Base | PCTL | Block | Base | PCTL |
+| --- | --- | --- | --- | --- | --- |
+| XBAR_0 / XBAR_1 / PRAM_XBAR | 0xFC00_4000 / 8000 / C000 | — | SMPU_0 / SMPU_1 | 0xFC01_0000 / 0xFC01_4000 | — |
+| XBIC_1 / XBIC_0 / XBIC_2 | 0xFC01_8000 / 1_C000 / 2_4000 | — | XBIC_3 (DMA/SIPI) / XBIC_4 (TCM) | 0xFC03_4000 / 0xFC04_4000 | — |
+| PRAM controller | 0xFC02_0000 | — | PCM | 0xFC02_8000 | — |
+| Flash controller | 0xFC03_0000 | — | SEMA42 | 0xFC03_C000 | — |
+| INTC_0 | 0xFC04_0000 | — | SWT_0 / SWT_1 / SWT_2 | 0xFC05_0000 / 5_4000 / 5_8000 | — |
+| STM_0 / STM_1 / STM_2 | 0xFC06_8000 / 6_C000 / 7_0000 | — | CSE / TDM / EIM | 0xFC07_4000 / 7_8000 / 7_C000 | — |
+| eDMA | 0xFC0A_0000 | — | ENET | 0xFC0B_0000 | 12 |
+| MCB | 0xFFC0_C000 | — | eTimer_1 | 0xFFC2_4000 | 137 |
+| CTE | 0xFFD0_C000 | 188 | SPT | 0xFFD1_0000 | 187 |
+| SAR_ADC_1 | 0xFFE0_4000 | 126 | FlexRay_0 | 0xFFE5_0000 | 107 |
+| DSPI_1 | 0xFFE7_4000 | 98 | LINFlexD_1 | 0xFFE9_0000 | 91 |
+| FlexCAN_0 / FlexCAN_1 | 0xFFEC_0000 / 0xFFEC_4000 | 79 / 78 | DTS | 0xFFF3_8000 | 49 |
+| STCU2 | 0xFFF4_4000 | — | JTAGM | 0xFFF4_8000 | 45 |
+| MEMU | 0xFFF5_0000 | — | CRC_0 | 0xFFF6_4000 | 38 |
+| DMAMUX_0 | 0xFFF6_C000 | 36 | PIT_1 / PIT_0 | 0xFFF8_0000 / 0xFFF8_4000 | 31 / 30 |
+| WKPU | 0xFFF9_8000 | — | MC_PCU / PMC | 0xFFFA_0000 (PMC at +0x400) | — |
+| MC_RGM | 0xFFFA_8000 | — | MC_CGM | 0xFFFB_0000 | — |
+| MC_ME | 0xFFFB_8000 | — | SIUL2 | 0xFFFC_0000 | — |
+| SIPI_0 | 0xFFFD_0000 (second slot 0xFFFD_4000) | 11 | LFAST_0 | 0xFFFD_8000 | 9 |
+| c55fmc | 0xFFFE_0000 | — | PASS / SSCM / BAM | 0xFFFF_4000 / 8000 / C000 | — |
+| FlexPWM_0 | 0xFBC0_0000 | 255 | CTU_0 | 0xFBC1_0000 | 251 |
+| eTimer_2 | 0xFBC2_8000 | 245 | WGM_0 | 0xFBC4_4000 | 238 |
+| SAR_ADC_0 | 0xFBE0_0000 | 237 | I2C_1 / I2C_2 | 0xFBE6_8000 / 0xFBE6_C000 | 102 / 100 |
+| DSPI_2 | 0xFBE7_0000 | 209 | FlexCAN_2 | 0xFBEC_0000 | 77 |
+| CSI (MIPICSI2) | 0xFBF0_8000 | 61 | AFE | 0xFBF0_C000 | — |
+| FCCU | 0xFBF5_8000 | — | CRC_1 | 0xFBF6_4000 | 148 |
+| DMAMUX_1 | 0xFBF6_C000 | 146 | CGM-mapped (CMUs) | 0xFBFB_0000 | — |
+
+Notes on the sheet:
+- **Typos.** The sheet prints "SWT_02" for SWT_2 and "Cyclic Redundancy
+  Check 0 (CRC_1)" for CRC_1. The second SIPI_0 slot is named only
+  "(SIPI_0)".
+- **Unnamed and internal slots.** "dcl_ips_0/1/2" (0xFFC0_0000,
+  0xFFC0_8000, 0xFFC1_8000) and "ATX- (non-cust)" (0xFFF7_4000) are
+  listed without a function.
+- **CGM-mapped sheet.** IRC is at MC_CGM + 0x000 and the FM dual PLL
+  at + 0x100. CMU_0-CMU_12 are at "CGM mapped peripherals" + 0x200
+  + 0x40 × n.
+
+The radar blocks (SPT, CTE, WGM, AFE, CSI) and the SDADC/DAC are NOT
+ASSESSED here.
+
+### Interrupts
+
+- **Controller.** One INTC (INTC_0, 0xFC04_0000) serving processor 0
+  (Core_0), 1 (Core_1) and 2 (Core_2), with up to three monitors per
+  core (§9.1, §9.3, p.237 (PDF 247)).
+- **Sources.** Attachment S32R274_Interrupt_sheet_Rev8.xlsx, sheet
+  "Interrupt_sources":
+  - 247 numbered entries, not contiguous, up to IRQ 754 (JTAGM_INT).
+  - Vector offset 0x1000 + 4 × IRQ.
+
+### Reset, boot and core release
+
+- **Boot mode.** Selection follows the same rules as S32R372:
+  lifecycle, FAB and ABS select flash boot, serial boot over
+  LINFlex_1 UART or FlexCAN_0, or static mode (§8.2.1, Table 8-1,
+  p.223-224 (PDF 233-234)).
+- **RCHW.** BOOT_ID = 0x5A at offset 0x00 of a boot location (§64,
+  p.3373 (PDF 3383)). Boot locations are listed under "Memory map".
+- **BAM.**
+  - Entry 0xFFFF_C000.
+  - It uses SRAM 0x4000_0000-0x4000_00FF and downloads from
+    0x4000_0100.
+  - Public password 0xFEEDFACECAFEBEEF.
+  - Source: §8.2.4-§8.2.6, p.225-233 (PDF 235-243).
+- **Secure boot.** CSE secure boot, concurrent or sequential (§8.3).
+  It is not modelled.
+- **Boot core.** z4 or z7a, set by DCF (see "Cores").
+- **Core release (MC_ME).** Sources: §67.3.56-§67.3.61, p.3509-3516
+  (PDF 3519-3526).
+
+  | Core | CCTL | CADDR | Reset value |
+  | --- | --- | --- | --- |
+  | z4a (Core_0) | CCTL1 at 0x1C6 | CADDR1 at 0x1E4 | Run-mode fields and ADDR "loaded from flash during reset sequence" |
+  | z7a (Core_1) | CCTL2 at 0x1C8 | CADDR2 at 0x1E8 | Same as CCTL1/CADDR1 |
+  | z7b (Core_2) | CCTL3 at 0x1CA | CADDR3 at 0x1EC | CADDR3 ADDR from flash; CCTL3 reset row printed as 0 |
+
+  - A secondary core enabled without CADDR set and RMC=1 starts at the
+    BAM.
+  - Enabling z4 with RMC set raises NCF[64] (lockstep disablement),
+    which software is to clear.
+
+### Clocking
+
+- **Clock sources.** 16 MHz IRCOSC and 40 MHz XOSC (Table 2-1, p.125
+  (PDF 135)).
+- **PLLs.** Dual system PLL, one of them FM-modulated. The SDPLL
+  clocks the SD-ADC and DAC (§2.1.2, p.122 (PDF 132)).
+- **Maximum frequency** (Table 2-1, p.124 (PDF 134)):
+
+  | Grade | z7 | z4 |
+  | --- | --- | --- |
+  | S32R274K | 240 MHz | 180 MHz |
+  | S32R274J | 266 MHz | 133 MHz |
+
+### DMA
+
+- One eDMA (0xFC0A_0000): "safe eDMA with 32 channels, 64 triggers"
+  (Table 2-1).
+- Two DMAMUXes, DMAMUX_0 and DMAMUX_1. Their sources are in the
+  attachment `S32R274_DMAMUX_sources_Rev2.xlsx`, not read (A-017-6).
+
+### Safety modules
+
+- **Target.** ISO 26262 SEooC, ASIL-B to ASIL-D (Table 2-1, p.126 (PDF
+  136)). The safety function is the z4 lockstep pair.
+- **Modules.** FCCU, MEMU, STCU2, CMUs, SWT_0-2, CRC_0-1, EIM,
+  XBIC_0-4, SMPU_0-1, PASS, TDM.
+- **Fault map.** In the attachment
+  `S32R274_Fault_mapping_sheet_rev9.xlsx`, not read (A-017-6).
+
+### Debug
+
+JTAGC, JTAGM, cJTAG, Nexus 3+ on Core_0, Core_1 and Core_2 (not the
+checker), Aurora; DTS (§2.1.2, p.123-124 (PDF 133-134); Table 14-1).
+
+### Errata on hand
+
+None (A-017-7).
+
+## MCU-018 S32R372
+
+### Identity and document coverage
+
+| Cite as | Manifest doc_id | Document | Revision | Date | Manifest SHA-256 (prefix) |
+| --- | --- | --- | --- | --- | --- |
+| S32R372RM | S32R372RM | NXP S32R372 Reference Manual, set of addendum S32R372RMAD Rev. 1 and RM Rev. 3.1 | Rev. 3.2 (set) | 2018-11 | `7455d920ed14` |
+
+The PDF holds the addendum on PDF pages 1-8 and the manual from PDF page
+9; printed page = PDF page - 8. Both are given as "p.N (PDF M)". The
+addendum (PDF 6, Table 1-1) changes only the IO signal attachment, so
+nothing below is affected by it.
+
+The memory map, interrupt sources, DMAMUX sources, FCCU fault map and
+DCF records exist only as xlsx files embedded in the PDF. They are
+cited as "attachment <file>, sheet <name>"; all carry "Rev 3.1,
+2018-05-11" on their Title sheet.
+
+Not on hand: S32R372 data sheet (S32R372DS), safety manual
+(S32R372SM), errata, and a separate e200z7260n3 core reference manual.
+S32R372RM chapters 13-14 are the only core description.
+
+### Cores
+
+| Core | Type | Other name | INTC processor | MC_ME control | Source |
+| --- | --- | --- | --- | --- | --- |
+| Core_1 | e200z7260n3 | z7a | 1 | CCTL2 / CADDR2 | p.275 (PDF 283) §13.1; p.287 (PDF 295) Table 13-2 note 5; p.175 (PDF 183) Table 8-1; p.2448-2452 (PDF 2456-2460) §57.3.49, §57.3.51 |
+| Core_2 | e200z7260n3 | z7b | 2 | CCTL3 / CADDR3 | same; §57.3.50, §57.3.52 |
+
+- No lockstep or checker core is described; the chip targets ASIL B
+  (p.94-96 (PDF 102-104) §2).
+- The part boots "from one of the z7 cores" and can keep the second
+  "clocked off" (p.94 (PDF 102)). Which core runs first is not stated:
+  see A-018-2.
+- Core_1/Core_2 clocks are CORE1_CLK (z7a) and CORE2_CLK (z7b), divided
+  from PLL0_PHI_CLK (p.124 (PDF 132)).
+
+### ISA
+
+From Table 13-1 (p.276-277 (PDF 284-285)) and §13.2 (p.275 (PDF 283)):
+
+- Power ISA 2.06 VLE, dual issue. "The base PowerISA 2.06 fixed-length
+  32-bit instruction set is not directly supported." Table 13-1:
+  "Book E support: No".
+- EFPU2: single-precision scalar and vector FP in the GPRs, half
+  precision for conversion only (§13.8, p.280 (PDF 288)).
+- SPE2: SIMD on 64-bit GPRs, 8/16/32-bit vectors and 64-bit scalar
+  (§13.9, p.281 (PDF 289)).
+- GPRs are 64 bits wide (Table 13-1).
+- SPR list: Table 13-2, p.283-287 (PDF 291-295). It includes MAS0-MAS3
+  (624-627) for the MPU, MPU0CFG (692), MPU0CSR0 (1014), MMUCFG
+  (1015), DMEMCFG0 (694, §14.10.2.1), and SVR (1023).
+
+### MPU, caches, local memory, endianness
+
+- **No MMU.** MMUCFG[NTLBS] = 00, "no TLB structures" (p.350 (PDF
+  358) §14.9).
+- **Core MPU.** 24 entries: 6 instruction, 12 data and 6 shared
+  (Table 13-1). Programmed through MAS0-MAS3 with `mpure`/`mpuwe`
+  (§14.9, p.347-359 (PDF 355-367)). MAS3 is the lower bound and MAS2
+  the upper bound (Tables 14-49 and 14-50, p.358-359 (PDF 366-367)).
+- **Caches.** 16 KB I-cache and 16 KB D-cache per core, 2-way
+  (§13.11, p.282 (PDF 290)).
+- **DMEM.** 64 KB per core, ECC (Table 13-1, §13.12). The base comes
+  from external port inputs or from DMEMCTL0 (§14.10.2.1, p.361 (PDF
+  369)). Addresses:
+  - Core_1: 0x5081_0000-0x5081_FFFF.
+  - Core_2: 0x5082_0000-0x5082_FFFF.
+  - Sources: STCU2 Table 68-1, p.2748 (PDF 2756), "CORE1 DTCM" and
+    "CORE2 DTCM". The memory map attachment, sheet "NVM-Overlay, RAM &
+    Local Memory", gives two 64 KB "D-MEM CPU" ranges without naming
+    the core.
+- **No instruction local memory.** Table 13-1 lists DMEM only.
+- **Endianness.** UNKNOWN: chapters 13-14 were searched for "endian"
+  and "byte order" with no hit (A-018-3).
+
+### Reset state and exception vectors
+
+- **Reset state.** Table 13-3 (p.287-289 (PDF 295-297)) gives:
+  - PC = p_rstbase[0:29] || 2'b001;
+  - MSR = 0;
+  - PIR = 0x000000 || p_cpuid[0:7];
+  - PVR, SVR, MMUCFG, MPU0CFG and L1CFG0/1 as "—" (read-only).
+- **PVR, SVR and the PIR value per core.** Not given (A-018-1).
+- **Exception vectors.** These are IVPR[0:23] || fixed offsets, not
+  IVORs:
+  - Critical input: 0x00
+  - Machine check: 0x10
+  - DSI: 0x20
+  - ISI: 0x30
+  - External input: 0x40
+  - Alignment: 0x50
+  - Program: 0x60
+  - Performance monitor: 0x70
+  - System call: 0x80
+  - Debug: 0x90
+  - Embedded floating-point data: 0xA0
+  - Embedded floating-point round: 0xB0
+  - Source: §14.8.5.1-§14.8.5.12, p.338-347 (PDF 346-355).
+  - Conflict: attachment S32R372_Interrupt_Sources.xlsx, sheet
+    "Interrupt_sources", lists Debug at 0x00F0 and has no rows for
+    0xA0/0xB0. The core chapter is taken as authoritative (A-018-7).
+- **Non-autovectored mode.** Critical and external input can instead
+  use IVPR[0:15] || (IVPR[16:29] | p_voffset) || 00 (p.338, p.341).
+
+### Memory map
+
+Attachment S32R372_memory_map.xlsx, sheets "Overview Memory Map" and
+"NVM-Overlay, RAM & Local Memory":
+
+| Range | Contents |
 | --- | --- |
-| 1. Microcontroller | MCU-018 S32R372 |
-| 2. Affected core / peripheral | Entire SoC (as MCU-017) |
-| 3. Missing capability | All of the matrix fields in brief §6 |
-| 4. Missing document | S32R372 reference manual, data sheet and errata: none on hand (manifest; baseline D-003) |
-| 5. Manufacturer number / revision | UNKNOWN. No document on hand names an S32R372 manual or data sheet number; the full-text search above found no "S32R" anywhere |
-| 6. Why available documentation is insufficient | No document of any kind for this part. Nothing is inferred from S32R274's file name or from MPC57xx parts |
-| 7. Dependent work | As MCU-017 |
-| 8. Status | BLOCKED |
-| 9. Unblocks when | The S32R372 reference manual (and data sheet, errata) is added and recorded in the manifest |
+| 0x0040_0000-0x0040_3FFF | UTEST NVM block (DCF records) |
+| 0x0080_0000-0x0080_7FFF | EE emulation blocks 0-1 (2 × 16 KB) |
+| 0x00A0_0000-0x00A0_7FFF | CSE flash blocks 0-1 |
+| 0x00F9_8000-0x00FD_FFFF | Boot flash blocks 0-5; boot locations 0-3 at 0x00F9_8000, 0x00F9_C000, 0x00FA_0000, 0x00FB_0000 |
+| 0x0100_0000-0x010F_FFFF | Code flash blocks 6-9 (4 × 256 KB) = boot locations 4-7 |
+| 0x08FA_0000-0x08FD_FFFF | Mirror of 0x00FA_0000-0x00FD_FFFF |
+| 0x0900_0000- | Mirror of large (code) flash blocks |
+| 0x4000_0000-0x400B_FFFF | SRAM, 768 KB |
+| 0x400C_0000-0x400F_FFFF | SRAM, 256 KB, overlay enabled |
+| 0x5081_0000, 0x5082_0000 | DMEM, 64 KB each (see above) |
+| 0xF800_0000-0xFBFF_FFFF | PBRIDGE_1 |
+| 0xFC00_0000-0xFFFF_FFFF | PBRIDGE_0 |
+| 0xFFFF_C000 | BAM ROM, 8 KB (also p.163 (PDF 171) Table 7-2) |
+
+Totals per §2 (p.95 (PDF 103)): 1.3 MB code flash (data flash is part
+of it) and 1 MB SRAM, both with ECC.
+
+### Peripherals
+
+Attachment S32R372_memory_map.xlsx, sheet "Peripheral Memory Map", rows
+marked present for S32R372. Every slot is 16 KB. "MC_ME PCTL" is
+blank where the sheet is blank.
+
+| Block | Base | PCTL | Block | Base | PCTL |
+| --- | --- | --- | --- | --- | --- |
+| FlexPWM_0 | 0xFBC0_0000 | 255 | XBAR_0/1/2 | 0xFC00_4000 / 8000 / C000 | — |
+| CTU_0 | 0xFBC1_0000 | 251 | SMPU_0 / SMPU_1 | 0xFC01_0000 / 0xFC01_4000 | — |
+| SAR_ADC_0 | 0xFBE0_0000 | 237 | XBIC_1 / XBIC_0 / XBIC_2 / XBIC_4 | 0xFC01_8000 / 1_C000 / 2_4000 / 4_4000 | — |
+| I2C_1 / I2C_2 | 0xFBE6_8000 / 0xFBE6_C000 | 102 / 100 | PRAMC | 0xFC02_0000 | — |
+| DSPI_2 | 0xFBE7_0000 | 209 | PCM | 0xFC02_8000 | — |
+| FlexCAN_2 | 0xFBEC_0000 | 77 | PFLASH (controller) | 0xFC03_0000 | — |
+| MIPICSI2 | 0xFBF0_8000 | 61 | SEMA42 | 0xFC03_C000 | — |
+| AFE | 0xFBF0_C000 | — | INTC_0 | 0xFC04_0000 | — |
+| FCCU | 0xFBF5_8000 | — | SWT_1 / SWT_2 | 0xFC05_4000 / 0xFC05_8000 | — |
+| CRC_1 | 0xFBF6_4000 | 148 | STM_1 / STM_2 | 0xFC06_C000 / 0xFC07_0000 | — |
+| DMAMUX_1 | 0xFBF6_C000 | 146 | CSE / TDM / EIM | 0xFC07_4000 / 7_8000 / 7_C000 | — |
+| CMUs | 0xFBFB_0000 | — | eDMA_0 | 0xFC0A_0000 | — |
+| MCB | 0xFFC0_C000 | — | eTimer_1 | 0xFFC2_4000 | 137 |
+| CTE | 0xFFD0_C000 | 188 | SPT | 0xFFD1_0000 | 187 |
+| SAR_ADC_1 | 0xFFE0_4000 | 126 | DSPI_1 | 0xFFE7_4000 | 98 |
+| LINFlexD_1 | 0xFFE9_0000 | 91 | FlexCAN_0 | 0xFFEC_0000 | 79 |
+| DTS | 0xFFF3_8000 | 49 | STCU2 | 0xFFF4_4000 | — |
+| JTAGM | 0xFFF4_8000 | 45 | MEMU | 0xFFF5_0000 | — |
+| CRC_0 | 0xFFF6_4000 | 38 | DMAMUX_0 | 0xFFF6_C000 | 36 |
+| PIT_1 / PIT_0 | 0xFFF8_0000 / 0xFFF8_4000 | 31 / 30 | WKPU | 0xFFF9_8000 | — |
+| MC_PCU/PMC | 0xFFFA_0000 (PMC at +0x400) | — | MC_RGM | 0xFFFA_8000 | — |
+| IRCOSC/PLLDIG/MC_CGM | 0xFFFB_0000 | — | MC_ME | 0xFFFB_8000 | — |
+| SIUL2 | 0xFFFC_0000 | — | c55fmc | 0xFFFE_0000 | — |
+| PASS | 0xFFFF_4000 | — | SSCM | 0xFFFF_8000 | — |
+| BAM | 0xFFFF_C000 | — | | | |
+
+The sheet also lists unnamed "dcl_ips_0/1/2" slots at 0xFFC0_0000,
+0xFFC0_8000 and 0xFFC1_8000. The "Clocking Memory Map" sheet puts
+CMU_0, 2-4, 6-12 at 0xFBFB_0200 + 0x40 × n, IRCOSC at 0xFFFB_0000 and
+PLLDIG at 0xFFFB_0100.
+
+The radar blocks (SPT, CTE, MIPICSI2, AFE) have no counterpart in any
+other part in this record; their register models are NOT ASSESSED.
+
+### Interrupts
+
+- **Controller.** One INTC (INTC_0, 0xFC04_0000) serving processors 1
+  (Core_1) and 2 (Core_2), with up to three monitors per core (§8.1,
+  §8.3, p.175 (PDF 183)).
+- **Sources.** Attachment S32R372_Interrupt_Sources.xlsx, sheet
+  "Interrupt_sources":
+  - IRQ 0-754, vector offset 0x1000 + 4 × IRQ.
+  - 181 numbered entries; the numbers are not contiguous, and only
+    the listed numbers are sources.
+  - The first entries are software-settable flags; the last is
+    IRQ 754, JTAGM_INT.
+
+### Reset, boot and core release
+
+- **Boot mode.** SSCM_STATUS[BMODE] is decided by the lifecycle and the
+  FAB and ABS pins (§7.2.1, Table 7-1, p.161-162 (PDF 169-170)):
+  - flash boot;
+  - serial boot via BAM, over LINFlex_1 UART (ABS=0) or FlexCAN_0
+    (ABS=1), only in MCU_PROD and CUST_DEL;
+  - static mode in FA, or when no boot ID is found.
+- **RCHW.** At offset 0x00 of a boot location, with BOOT_ID = 0x5A and
+  a VLE bit. The start address is at offset 0x04, and the lowest valid
+  location wins (§54.5.5, p.2323-2324 (PDF 2331-2332)). Locations 0-7
+  are listed under "Memory map".
+- **BAM.** Entry 0xFFFF_C000. It uses SRAM 0x4000_0000-0x4000_00FF, and
+  code is downloaded from 0x4000_0100. Public password
+  0xFEEDFACECAFEBEEF; VLE code only (§7.2.4-§7.2.6, p.163-171 (PDF
+  171-179)).
+- **Secure boot.** CSE secure boot is configured by DCF, concurrent or
+  sequential (§7.3, p.171-173 (PDF 179-181)). It is not modelled.
+- **Reset sequence.** SSCM reads the DCF records and runs the boot
+  location search in PHASE3 (§6.2, p.147-160 (PDF 155-168)).
+- **Core release.**
+  - MC_ME_CCTL2 (offset 0x1C8) and CADDR2 (0x1E8) control z7a (Core_1).
+    The run-mode fields of CCTL2 and the ADDR field of CADDR2 reset to
+    values "loaded from flash during reset sequence".
+  - MC_ME_CCTL3 (0x1CA) and CADDR3 (0x1EC) control z7b (Core_2).
+    CCTL3 resets to 0.
+  - A secondary core enabled without CADDR set and RMC=1 starts at the
+    BAM.
+  - Source: §57.3.49-§57.3.52, p.2448-2452 (PDF 2456-2460).
+
+### Clocking
+
+- **Clock sources.** 16 MHz IRCOSC is the boot and backup clock (p.145
+  (PDF 153)); 40 MHz XOSC (p.96 (PDF 104)).
+- **Core clock.** 240 MHz maximum (Table 2-1, p.97 (PDF 105)).
+- **PLLs.** PLL0 and PLL1 are disabled out of reset per the DRUN
+  configuration (p.135 (PDF 143)).
+- **Sequential secure boot.** It runs at IRCOSC/2 (p.172 (PDF 180)).
+
+### DMA
+
+- One eDMA (eDMA_0, 0xFC0A_0000): "safe eDMA with 32 channels, 64
+  triggers" (Table 2-1, p.98 (PDF 106)).
+- There are two DMAMUXes, DMAMUX_0 and DMAMUX_1. Their source mapping is
+  in attachment S32R372_DMAMUX_Sources.xlsx, not yet read (A-018-5).
+
+### Safety modules
+
+- **Target.** ISO 26262 SEooC, ASIL B (Table 2-1, p.99 (PDF 107); §9.1,
+  p.177 (PDF 185)).
+- **Modules present** (per the peripheral sheet): FCCU, MEMU, STCU2
+  (LBIST/MBIST), CMUs, SWT_1/2, CRC_0/1, EIM, XBIC_0/1/2/4, SMPU_0/1,
+  PASS, TDM.
+- **FCCU fault map.** In attachment
+  S32R372_FCCU_Fault_Mapping_Tables.xlsx, not yet read (A-018-5).
+
+### Debug
+
+JTAGC, JTAGM, cJTAG, Nexus 3+ per core and Aurora; DTS
+(Table 2-1, p.99 (PDF 107); §2, p.97 (PDF 105)).
+
+### Errata on hand
+
+None. No S32R372 errata sheet is in the reference set (A-018-4).
 
 ---
 
@@ -536,5 +1023,17 @@ None. DS12304 p.6 refers to an errata sheet; none is in
 | A-022-9 | SPC58NH92 | XBAR_1 master M3 | UNKNOWN | Text says eight masters, Table 27 lists seven (RM0452 p.132) |
 | A-022-10 | SPC58NH92 | Errata | UNKNOWN | DS12304 p.6 refers to one; none on hand |
 | A-022-11 | SPC58NH92 | Manifest mcus note omits SPC58NH92C5 | Note | DS12304 p.2 Table 1; manifest correction is a separate commit |
-| B-017 | S32R274 | Entire SoC | BLOCKED | See MCU-017 |
-| B-018 | S32R372 | Entire SoC | BLOCKED | See MCU-018 |
+| A-017-1 | S32R274 | PVR, SVR and per-core PIR values | UNKNOWN | S32R274RM Table 14-3 p.352 (PDF 362) gives "—" |
+| A-017-2 | S32R274 | Core_0 name e200z4201n3 / e200z420 / e200z420n3 | Note | §14.1 vs Table 2-1 vs Table 9-1; e200z4201n3 adopted |
+| A-017-3 | S32R274 | Lockstep default (dcl_soc_conf_1 Lock_stp_en) | UNKNOWN | DCF attachment bit numbering direction not stated; reset value 0x005F9801 |
+| A-017-4 | S32R274 | Core endianness support | UNKNOWN | Not stated in chapters 14-16 |
+| A-017-5 | S32R274 | Debug interrupt offset | CONFLICTING | §15.9.5.10 / §16.8.5.10: 0x90; interrupt attachment: 0xF0. Matrix uses 0x90 |
+| A-017-6 | S32R274 | DMAMUX source map, FCCU fault map, radar/SDADC/DAC blocks | NOT ASSESSED | Attachments and chapters not read for this record |
+| A-017-7 | S32R274 | Data sheet, safety manual, errata, core reference manuals | BLOCKED | Not on hand |
+| A-018-1 | S32R372 | PVR, SVR and per-core PIR values | UNKNOWN | S32R372RM Table 13-3 p.288-289 (PDF 296-297) gives "—" |
+| A-018-2 | S32R372 | Which core runs first after reset | UNKNOWN | p.94 (PDF 102) says one z7 boots; CCTL2 (z7a) reset fields come from flash, CCTL3 resets to 0 (p.2448-2450 (PDF 2456-2458)), but no sentence names the boot core |
+| A-018-3 | S32R372 | Core endianness support | UNKNOWN | Not stated in chapters 13-14 |
+| A-018-4 | S32R372 | Data sheet, safety manual, errata, core reference manual | BLOCKED | Not on hand |
+| A-018-5 | S32R372 | DMAMUX source map, FCCU fault map, DCF records | NOT ASSESSED | In xlsx attachments to S32R372RM, not read for this record |
+| A-018-6 | S32R372 | Radar blocks SPT, CTE, MIPICSI2, AFE | NOT ASSESSED | Register models not reviewed for this record |
+| A-018-7 | S32R372 | Debug interrupt offset | CONFLICTING | Core chapter §14.8.5.10 p.344 (PDF 352): 0x90; interrupt-sources attachment: 0xF0. Matrix uses 0x90 |

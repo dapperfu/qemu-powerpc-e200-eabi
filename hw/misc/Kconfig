@@ -369,5 +369,8 @@ config E200_LAB
 config MPC5748G_MC_ME
     bool
 
+config S32R_MC_ME
+    bool
+
 config MPC5748G_SEMA42
     bool

@@ -209,7 +209,9 @@ qtests_e200 = \
      'mpc5744p-rgm-test', 'mpc5744p-pcu-test',
      'mpc5744p-cmu-test', 'mpc5744p-wkpu-test'] : []) +                                         \
   (config_all_devices.has_key('CONFIG_DEVKIT_MPC5748G') ?                                          \
-    ['devkit-mpc5748g-test'] : [])
+    ['devkit-mpc5748g-test'] : []) +                                                               \
+  (config_all_devices.has_key('CONFIG_S32R') ?                                                    \
+    ['s32r-boot-test', 's32r-mc-me-test'] : [])
 
 qtests_ppc64 = \
   qtests_ppc + \

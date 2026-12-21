@@ -179,6 +179,7 @@ system_ss.add(when: 'CONFIG_E200_LAB', if_true: files('e200_lab.c',
                                                     'e200_lab_spi.c'))
 system_ss.add(when: 'CONFIG_MPC5748G_MC_ME', if_true: files('mpc5748g_mc_me.c'))
 system_ss.add(when: 'CONFIG_MPC5748G_SEMA42', if_true: files('mpc5748g_sema42.c'))
+system_ss.add(when: 'CONFIG_S32R_MC_ME', if_true: files('s32r_mc_me.c'))
 
 system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_ahb_apb_pnp.c'))
 

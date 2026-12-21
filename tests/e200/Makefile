@@ -67,6 +67,10 @@ IMAGES := booke_q1 spe_q1
 VLE_IMAGES := vle_q1
 BOOKE_CPUS := e200z446n3 e200z760n3 e200z4204n3
 VLE_CPUS := e200z4251n3 e200z210n3
+# S32R274/S32R372 core checks (s32r_core_q1.S): one build per core,
+# image:cpu
+S32R_RUNS := s32r_core_q1_z7:e200z7260n3 s32r_core_q1_z4:e200z4201n3
+S32R_IMAGES := $(foreach r,$(S32R_RUNS),$(firstword $(subst :, ,$(r))))
 
 # devkit-mpc5744p images: own startup (devkit_crt0.S), console
 # (devkit_lib.c) and linker script, no lib.o. Each builds as Book E code
@@ -104,7 +108,7 @@ DEVKIT_UNSUPPORTED := \
   "multicore: one core on the MPC5744P; no devkit-mpc5748g images"
 
 all: $(IMAGES:%=$(BUILD)/%.elf) $(VLE_IMAGES:%=$(BUILD)/%.elf) \
-     $(DEVKIT_ELFS)
+     $(S32R_IMAGES:%=$(BUILD)/%.elf) $(DEVKIT_ELFS)
 
 $(BUILD) $(BUILD)/vle:
 	mkdir -p $@
@@ -148,6 +152,15 @@ $(BUILD)/%.elf: $(BUILD)/%.o $(LIB_OBJS) $(SRC_DIR)e200-test.ld | $(BUILD)
 $(BUILD)/vle_%.elf: $(BUILD)/vle_%.o $(SRC_DIR)e200-test.ld | $(BUILD)
 	$(CC) $(VLE_LDFLAGS) $< -o $@
 
+$(BUILD)/s32r_core_q1_z7.o: $(SRC_DIR)s32r_core_q1.S | $(BUILD)
+	$(CC) $(VLE_CFLAGS) -DS32R_Z7 -c $< -o $@
+
+$(BUILD)/s32r_core_q1_z4.o: $(SRC_DIR)s32r_core_q1.S | $(BUILD)
+	$(CC) $(VLE_CFLAGS) -c $< -o $@
+
+$(BUILD)/s32r_%.elf: $(BUILD)/s32r_%.o $(SRC_DIR)e200-test.ld | $(BUILD)
+	$(CC) $(VLE_LDFLAGS) $< -o $@
+
 $(BUILD)/devkit_%.elf: $(BUILD)/devkit_%.o \
                        $(DEVKIT_OBJS:%=$(BUILD)/%) $(SRC_DIR)devkit.ld
 	$(CC) $(DEVKIT_LDFLAGS) $(DEVKIT_OBJS:%=$(BUILD)/%) $< -o $@
@@ -181,6 +194,16 @@ check: all
 	    else echo "FAIL $$img on $$cpu (exit $$rc)"; \
 	         cat $$log; status=1; fi; \
 	  done; \
+	done; \
+	for run in $(S32R_RUNS); do \
+	  img=$${run%%:*}; cpu=$${run#*:}; log=$(BUILD)/$$img-$$cpu.log; \
+	  timeout $(TIMEOUT) $(QEMU) -M e200-test -cpu $$cpu \
+	    -display none -monitor none -serial file:$$log \
+	    -kernel $(BUILD)/$$img.elf; \
+	  rc=$$?; \
+	  if [ $$rc -eq 0 ]; then echo "PASS $$img on $$cpu"; \
+	  else echo "FAIL $$img on $$cpu (exit $$rc)"; \
+	       cat $$log; status=1; fi; \
 	done; \
 	exit $$status
 
