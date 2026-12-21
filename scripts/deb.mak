@@ -5,7 +5,7 @@
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 #
 #   make deb        build qemu-system-e200 and write
-#                   qemu_<branch>_<YYYYMMDDHHMMSS>.deb
+#                   qemu_<branch>.<git tag>.<YYYYMMDD>[+dirty].deb
 #   make deb-clean  remove the package and its staging tree (keeps the build)
 #
 # Both work from the source tree without a configured build: "make deb"
@@ -27,14 +27,21 @@
 DEB_NAME    ?= powerpc-vle-qemu
 DEB_PREFIX  ?= /opt/e200-toolchain
 DEB_BUILD   ?= build-deb
-# The file is named after the branch and the time of the build (UTC), so
-# that packages from different branches and builds do not overwrite each
-# other. A detached HEAD, as in CI, needs DEB_BRANCH on the command line.
-# A '/' in the branch name becomes '-'.
+# The file is named after the branch, the nearest tag as "git describe"
+# gives it (the deb-* release tags of CI left out) and the day of the
+# build (UTC), with +dirty when the tree has uncommitted changes. A detached
+# HEAD, as in CI, needs DEB_BRANCH on the command line. A '/' in the branch
+# or the tag becomes '-'.
 DEB_BRANCH  ?= $(shell git -C $(SRC_PATH) rev-parse --abbrev-ref HEAD \
 	2>/dev/null || echo unknown)
-DEB_STAMP   := $(shell date -u +%Y%m%d%H%M%S)
-DEB_OUT     ?= qemu_$(subst /,-,$(DEB_BRANCH))_$(DEB_STAMP).deb
+DEB_TAG     ?= $(shell git -C $(SRC_PATH) describe --tags --always \
+	--exclude 'deb-*' 2>/dev/null || echo untagged)
+DEB_DATE    := $(shell date -u +%Y%m%d)
+DEB_DIRTY   := $(shell git -C $(SRC_PATH) diff --quiet HEAD 2>/dev/null \
+	|| echo +dirty)
+deb-slash   = $(subst /,-,$(1))
+DEB_OUT     ?= qemu_$(call deb-slash,$(DEB_BRANCH)).$(call \
+	deb-slash,$(DEB_TAG)).$(DEB_DATE)$(DEB_DIRTY).deb
 DEB_JOBS    ?= $(shell nproc)
 DEB_MAINTAINER ?= $(shell id -un) <$(shell id -un)@$(shell hostname)>
 # Extra arguments for configure, e.g.

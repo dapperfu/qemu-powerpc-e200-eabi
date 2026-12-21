@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Build qemu_<branch>_<YYYYMMDDHHMMSS>.deb with "make deb" and keep it as an artifact.
+# Build qemu_<branch>.<git tag>.<YYYYMMDD>.deb with "make deb" and keep it as an artifact.
 #
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 
@@ -28,7 +28,10 @@ jobs:
     # which distributions the package installs on.
     runs-on: ubuntu-24.04
     steps:
+      # All of the history, so that "git describe" finds the tag.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Install the build dependencies
         run: |
@@ -45,7 +48,7 @@ jobs:
           DEB_MAINTAINER="$GITHUB_REPOSITORY_OWNER
           <$GITHUB_REPOSITORY_OWNER@users.noreply.github.com>"
 
-      # The name holds the build time: find it once for the steps below.
+      # The name holds the tag and the date: find it once for the steps below.
       - name: Find the package
         run: |
           deb=$(ls qemu_*.deb)
