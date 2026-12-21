@@ -10,7 +10,8 @@
 # and on another header pin, at the virtual times the protocol reports.
 # Two answers come from interrupts: SW1's rising edge is a SIUL2
 # external interrupt whose handler toggles an LED, and a PIT channel
-# toggles a header pin at a fixed period (devkit_sil.c).
+# toggles a header pin at a fixed period (devkit_sil.c); an eTimer drives
+# a PWM on another header pin, which is checked edge for edge.
 # --log writes every message both ways, without the session name, so
 # that two runs can be compared: with -icount they have to be the same to
 # the nanosecond.
@@ -36,11 +37,12 @@ PROFILES = {
         nets='plans/devkit-mpc5744p-nets.tsv', red='led:D7-red',
         green='led:D7-green', blue='led:D7-blue', sw1='part:SW1',
         sw2='part:SW2', pot='part:RV1', out='J1-2', inp='J1-4',
-        heartbeat='J1-6', heartbeat_ns=250000),
+        heartbeat='J1-6', heartbeat_ns=250000, pwm='J5-1',
+        pwm_ns=(31250, 62500)),
     'devkit-mpc5748g': dict(
         nets='plans/devkit-mpc5748g-nets.tsv', red='led:DS4',
         green='led:DS5', blue=None, sw1='part:SW4', sw2='part:SW2',
-        pot=None, out='J3-2', inp='J3-4', heartbeat=None),
+        pot=None, out='J3-2', inp='J3-4', heartbeat=None, pwm=None),
 }
 
 
@@ -126,6 +128,8 @@ def run(h, p, log):
 
     if p['heartbeat']:
         check_heartbeat(h, p)
+    if p['pwm']:
+        check_pwm(h, p)
 
     # SW2 ends the firmware, and QEMU with it. The test device asks the
     # main loop to shut down and the CPU runs on until that happens, so
@@ -154,6 +158,33 @@ def check_heartbeat(h, p):
     check('heartbeat gaps (ns)',
           sorted(set(b - a for a, b in zip(edges, edges[1:]))), [period])
     check('heartbeat driven by the MCU',
+          sorted(set(e['cause'] for e in changes)), ['mcu'])
+
+
+def check_pwm(h, p):
+    """eTimer_0 drives a PWM on a header pin, edge for edge in virtual
+    time: the SIL bridge sees it as it sees any MCU output."""
+    net = 'net:' + h.sample(p['pwm'])['net']
+    changes = observed(h, net, 0)
+    # Before the first rise the pin goes from undriven to low
+    while changes and changes[0]['value'] != 'high':
+        changes.pop(0)
+    high_ns, low_ns = p['pwm_ns']
+    pairs = list(zip(changes, changes[1:]))
+    highs = [b['t'] - a['t'] for a, b in pairs if a['value'] == 'high']
+    lows = [b['t'] - a['t'] for a, b in pairs if a['value'] == 'low']
+    check('eTimer PWM edges seen', len(changes) > 4, True)
+    # Edges fall on instruction boundaries (icount), so each one may be
+    # late by up to one 16 ns quantum; the period as a whole stays in step
+    check('eTimer PWM high times within 16 ns',
+          all(abs(d - high_ns) <= 16 for d in highs), True)
+    check('eTimer PWM low times within 16 ns',
+          all(abs(d - low_ns) <= 16 for d in lows), True)
+    span = changes[2 * (len(changes) // 2 - 1)]['t'] - changes[0]['t']
+    period = high_ns + low_ns
+    drift = span - round(span / period) * period
+    check('eTimer PWM drift within 16 ns', abs(drift) <= 16, True)
+    check('eTimer PWM driven by the MCU',
           sorted(set(e['cause'] for e in changes)), ['mcu'])
 
 

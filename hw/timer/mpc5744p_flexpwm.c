@@ -33,7 +33,8 @@
  *   - fault protection: FLVL, FTEST, FFPIN, FFLAG, the combinational
  *     disable through DISMAP, automatic and manual clearing with FSAFE and
  *     FFULL at the half or full cycle (40.4.2.11);
- *   - the RF, COF, FFLAG and REF interrupts.
+ *   - the RF, COF, FFLAG and REF interrupts;
+ *   - the output triggers OUT_TRIG0/1 of TCTRL, as pulses to the CTU.
  *
  * Every edge happens in virtual time: the counter is not stepped, the
  * model computes when it next reaches a count that matters and arms a
@@ -42,7 +43,7 @@
  *
  * Not modelled, each logged as LOG_UNIMP when software turns it on: the
  * input capture (CAPTCTRLX, CVALx; capture interrupts never assert),
- * DMA (DMAEN), the output triggers to the CTU (TCTRL), EXT_CLK,
+ * DMA (DMAEN), EXT_CLK,
  * EXT_FORCE, EXTA/EXTB, phase shift mode (PHSSHFT), the fault filter
  * latency (FFILT: the fault flags follow the pin at once), the deadtime
  * sample bits CTRL1[DT], debug and stop mode.
@@ -503,6 +504,13 @@ static void fp_count(MPC5744PFlexPWMState *s, int n, uint16_t k, int64_t t)
         sm->pwm45 = (match & BIT(4)) && !(match & BIT(5));
     }
     trace_mpc5744p_flexpwm_count(s->name, n, k, match);
+    /* Output triggers to the CTU: VAL0/2/4 on OUT_TRIG0, VAL1/3/5 on 1 */
+    if (match & sm->tctrl & 0x15) {
+        qemu_irq_pulse(s->out_trig[0][n]);
+    }
+    if (match & sm->tctrl & 0x2a) {
+        qemu_irq_pulse(s->out_trig[1][n]);
+    }
 
     if (match & BIT(1)) {
         /* Local sync */
@@ -1056,10 +1064,6 @@ static void fp_sub_write(MPC5744PFlexPWMState *s, int n, hwaddr reg,
         break;
     case A_TCTRL:
         sm->tctrl = val & TCTRL_WMASK;
-        if (sm->tctrl) {
-            qemu_log_mask(LOG_UNIMP, "%s: the output triggers go to the CTU, "
-                          "which is not modelled\n", s->name);
-        }
         break;
     case A_DISMAP:
         sm->dismap = val & DISMAP_WMASK;
@@ -1330,6 +1334,10 @@ static void fp_init(Object *obj)
                              MPC5744P_FLEXPWM_PWMX, MPC5744P_FLEXPWM_NUM_SUB);
     qdev_init_gpio_out_named(dev, &s->master_reload,
                              MPC5744P_FLEXPWM_MASTER_RELOAD, 1);
+    qdev_init_gpio_out_named(dev, s->out_trig[0], MPC5744P_FLEXPWM_OUT_TRIG0,
+                             MPC5744P_FLEXPWM_NUM_SUB);
+    qdev_init_gpio_out_named(dev, s->out_trig[1], MPC5744P_FLEXPWM_OUT_TRIG1,
+                             MPC5744P_FLEXPWM_NUM_SUB);
     qdev_init_gpio_in_named(dev, fp_fault_in, MPC5744P_FLEXPWM_FAULT,
                             MPC5744P_FLEXPWM_NUM_FAULTS);
     qdev_init_gpio_in_named(dev, fp_pwmx_in, MPC5744P_FLEXPWM_PWMX_IN,

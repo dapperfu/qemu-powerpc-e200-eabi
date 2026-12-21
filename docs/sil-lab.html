@@ -333,9 +333,9 @@ git clone https://github.com/dapperfu/qemu.git "$QEMU_SRC"
 cd "$QEMU_SRC"
 git checkout e200-vle-mpc5744p
 mkdir -p build-e200-release && cd build-e200-release
-../configure --target-list=ppc-softmmu --disable-debug-tcg
+../configure --target-list=e200-softmmu --disable-debug-tcg
 make -j"$(nproc)"
-export QEMU="$QEMU_SRC/build-e200-release/qemu-system-ppc"
+export QEMU="$QEMU_SRC/build-e200-release/qemu-system-e200"
 "$QEMU" --version</code></pre>
 <p>
   The build takes a few minutes on a modern machine. <code>--disable-debug-tcg</code>
@@ -346,7 +346,7 @@ export QEMU="$QEMU_SRC/build-e200-release/qemu-system-ppc"
 
 <h3>3.3 Check the fork's own tests (optional, recommended)</h3>
 <pre><code>cd "$QEMU_SRC/build-e200-release"
-make check-qtest-ppc</code></pre>
+make check-qtest-e200</code></pre>
 <pre class="output"><code>Ok:                26
 Fail:              0
 Skipped:           2</code></pre>

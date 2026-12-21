@@ -4,7 +4,7 @@
 # Build needs clang and ld.lld with e200 support (the LLVM e200 fork):
 #   make -C tests/e200 LLVM_TOOLCHAIN_DIR=/path/to/llvm-project/build-e200
 # Run:
-#   make -C tests/e200 check QEMU=build-e200/qemu-system-ppc
+#   make -C tests/e200 check QEMU=build-e200/qemu-system-e200
 #
 # `check` runs every test image on every listed CPU and fails if any run
 # exits non-zero. Each run's serial output goes to build/<image>-<cpu>.log.
@@ -43,7 +43,7 @@ LLVM_TOOLCHAIN_DIR ?=
 LLVM_BIN := $(if $(LLVM_TOOLCHAIN_DIR),$(LLVM_TOOLCHAIN_DIR)/bin/,)
 CC := $(LLVM_BIN)clang
 
-QEMU ?= $(SRC_DIR)../../build-e200/qemu-system-ppc
+QEMU ?= $(SRC_DIR)../../build-e200/qemu-system-e200
 TIMEOUT ?= 60
 
 # Book E (fixed-length). Exact -mcpu; suppress missing-multilib (family
@@ -76,7 +76,7 @@ DEVKIT_LDFLAGS := $(BOOKE_CFLAGS) -fuse-ld=lld -nostdlib -static \
 DEVKIT_VLE_LDFLAGS := $(VLE_CFLAGS) -fuse-ld=lld -nostdlib -static \
                       -T $(SRC_DIR)devkit.ld
 DEVKIT_OBJS := devkit_crt0.o devkit_lib.o
-DEVKIT_IMAGES := devkit_boot devkit_irq
+DEVKIT_IMAGES := devkit_boot devkit_irq devkit_smpu
 # Run by sil_harness.py, not on their own
 SIL_IMAGES := devkit_sil
 DEVKIT_CPUS := e200z446n3 e200z760n3
@@ -97,9 +97,8 @@ DEVKIT_ELFS := $(foreach i,$(DEVKIT_IMAGES) $(SIL_IMAGES), \
 DEVKIT_UNSUPPORTED := \
   "eDMA: no model, dma_0 and dmamux_0/1 are unimplemented slots" \
   "SPI: no model, dspi_0-3 are unimplemented slots" \
-  "PWM: no model, flexpwm_0/1 are unimplemented slots" \
-  "eTimer, CTU, STM: no model (etimer_0-2, ctu_0/1, stm_0 unimplemented)" \
-  "ADC_0, ADC_2, ADC_3: no model, unimplemented slots (ADC_1 is tested)" \
+  "FlexPWM, CTU, SGEN: qtests only (eTimer_0 PWM is tested here)" \
+  "ADC_0, ADC_2, ADC_3: qtests only (ADC_1 is tested here)" \
   "I2C: the MPC5744P has none (MPC5744PRM Table 5-1)" \
   "core timers: the e200z4251n3 has none (MPC5744PRM 15.8.5)" \
   "multicore: one core on the MPC5744P; no devkit-mpc5748g images"

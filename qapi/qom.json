@@ -311,6 +311,21 @@
             'canbus': 'str' } }
 
 ##
+# @FlexRayHostSocketProperties:
+#     Properties for flexray-host-socket objects (e200 fork only).
+#
+# @flexraybus: object ID of the flexray-bus object to join
+#
+# @chardev: ID of the character device of the host node (e200 bus
+#     protocol, FlexRay frames)
+#
+# Since: 11.2
+##
+{ 'struct': 'FlexRayHostSocketProperties',
+  'data': { 'flexraybus': 'str',
+            'chardev': 'str' } }
+
+##
 # @ColoCompareProperties:
 #     Properties for colo-compare objects.
 #
@@ -1294,6 +1309,8 @@
     'filter-redirector',
     'filter-replay',
     'filter-rewriter',
+    'flexray-bus',
+    'flexray-host-socket',
     { 'name': 'igvm-cfg',
       'if': 'CONFIG_IGVM' },
     'input-barrier',
@@ -1374,6 +1391,7 @@
       'filter-redirector':          'FilterRedirectorProperties',
       'filter-replay':              'NetfilterProperties',
       'filter-rewriter':            'FilterRewriterProperties',
+      'flexray-host-socket':        'FlexRayHostSocketProperties',
       'igvm-cfg':                   { 'type': 'IgvmCfgProperties',
                                       'if': 'CONFIG_IGVM' },
       'input-barrier':              'InputBarrierProperties',

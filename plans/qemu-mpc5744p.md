@@ -1056,7 +1056,26 @@ boot status), PFLASH (R), PRAMC (R), PCM (R), PBRIDGE_0/1 (R; access control
 later if needed), XBAR (R), XBIC_0/1 (R), SMPU_0 (R first, F if an example
 depends on a violation), CMU_0-4 (R).
 
-- [ ] Modules above.
+- [x] MC_CGM with XOSC and PLLDIG (S, Clock outputs): PLL0/PLL1 output
+      frequencies of 25.7.2, XOSC and PLL start-up times, system clock and
+      PBRIDGEx_CLK; `sys-clk-hz` QOM property. Frequency modulation and
+      loss of lock are LOG_UNIMP.
+- [x] MC_ME (S): key sequence, invalid-request checks, mode configuration
+      protection, transitions that take their sources' start-up time,
+      `GS.S_MTRANS`, peripheral status. HALT0/STOP0 are not built (Open
+      items).
+- [x] MC_RGM (F): reset causes, write-once disables, alternate SAFE and
+      interrupt events, functional escalation. The SWT cause is an Open
+      item.
+- [x] MC_PCU/PMC (R).
+- [x] CMU_0-4 (R plus the CMU_0 frequency meter and the FHH/FLL/OLR
+      flags).
+- [ ] SSCM (R plus boot status).
+- [ ] PFLASH, PRAMC, PCM, PBRIDGE_0/1, XBAR, XBIC_0/1 (R).
+- [ ] SMPU_0 (R).
+- [ ] IRCOSC registers (0xFFFB0000).
+- [ ] Peripherals run from PBRIDGEx_CLK/the system clock of MC_CGM instead
+      of a fixed 16 MHz (PIT, STM, DSPI, LINFlexD).
 
 Exit: `Hello_World` and `Hello_World_PLL` reach their main loop with the
 red LED on, and after `system160mhz()` the modelled system clock is
@@ -1064,10 +1083,10 @@ red LED on, and after `system160mhz()` the modelled system clock is
 
 ### Q7: Interrupts, timers, GPIO
 
-- [ ] INTC_0 (F, ch. 21): software and hardware vector modes, priorities,
+- [x] INTC_0 (F, ch. 21): software and hardware vector modes, priorities,
       PSR, CPR, IACKR/EOIR with the priority stack, software interrupts
       (SSCIR).
-- [ ] PIT_0 (F, ch. 44), STM_0 (F, ch. 42), SWT_0 interrupt-then-reset
+- [x] PIT_0 (F, ch. 44), STM_0 (F, ch. 42), SWT_0 interrupt-then-reset
       mode.
 - [ ] SIUL2 (F, ch. 16): MSCR/IMCR muxing, GPDO/GPDI/PGPDO/PGPDI/MPGPDO,
       MIDR1/2, external interrupts (EIRQ) to INTC, GPIO lines to the board's
@@ -1076,7 +1095,10 @@ red LED on, and after `system160mhz()` the modelled system clock is
       the glitch filters and the DMA requests; see "Board parts as built".
 - [ ] REG_PROT (F, ch. 71) for SIUL2: soft and hard locks, protected writes
       become transfer errors.
-- [ ] WKPU (F, ch. 72): wakeup and NMI to the core.
+- [ ] WKPU (F, ch. 72): wakeup and NMI to the core. Built: NSR/NCR,
+      edges, overrun, lock, critical and machine check requests to the
+      core; the NMI destination and the wakeup from STOP0 wait for the
+      Open items below.
 
 Exit: `Hello_World_PLL_Interrupt`, `LP_STOP_MPC5744P` and
 `SIUL_RegisterProtection_MPC5744P` behave as their descriptions say.
@@ -1087,8 +1109,10 @@ Exit: `Hello_World_PLL_Interrupt`, `LP_STOP_MPC5744P` and
       interrupts, the BDRL/BDRM access rules of Tables 52-3/52-4; LIN master
       and slave with a LIN-frame chardev protocol so two QEMU instances (or
       a test script) form a LIN bus.
-- [ ] eDMA DMA_0 (F, ch. 22): 32 channels, TCDs, minor/major loops,
+- [x] eDMA DMA_0 (F, ch. 22): 32 channels, TCDs, minor/major loops,
       linking, scatter-gather, interrupts; DMAMUX_0/1 (F, ch. 23).
+      DSPI_0-3 requests wired; LINFlexD and ADC requests and the PIT
+      triggers wait on those models (Open items).
 - [ ] DSPI_0-3 (F, ch. 49): master/slave, PUSHR/POPR FIFOs, DMA, SSI bus;
       DSPI_1 wired to DSPI_2 like the example's jumpers (`spi-jumpers=on`);
       `spi-chardev` and the slave-mode chardev input for a host SPI peer
@@ -1105,17 +1129,20 @@ Exit: `LINFlexD_UART`, `LINFlexD_LIN_Master`/`Slave` (two instances),
 
 ### Q9: Analog, motor control, timers
 
-- [ ] ADC_0-3 (F, ch. 35-36): normal/injected chains, CDR with VALID
+- [x] ADC_0-3 (F, ch. 35-36): normal/injected chains, CDR with VALID
       clear-on-read (36.4.19), ISR/IMR, thresholds; input voltages as QOM
       properties (the DEVKIT potentiometer, Vbg).
 - [ ] TSENS (ch. 37): temperature property to ADC channel values through
       the chapter's formula and the UTEST calibration words; a default
       UTEST image with documented placeholder constants.
-- [ ] eTimer_0-2 (F, ch. 39): count, compare, capture, interrupts; capture
-      inputs from SIUL2 pins or another timer's output.
-- [ ] FlexPWM_0/1 (ch. 40), SGEN_0 (ch. 38), CTU_0/1 (ch. 41): registers,
+- [x] eTimer_0-2 (F, ch. 39): count, compare, capture, interrupts; capture
+      inputs from SIUL2 pins or another timer's output (fc1d17c303,
+      c711dd9652; PWM on J5-1 in the SIL test, 6a7b0cc3e1).
+- [x] FlexPWM_0/1 (ch. 40), SGEN_0 (ch. 38), CTU_0/1 (ch. 41): registers,
       counters, reload and interrupts; outputs as GPIO edges where an
-      example observes them.
+      example observes them (CTU b56205404d, SGEN 19aa4deee3, FlexPWM
+      OUT_TRIG 14230c6974, ADC results to the CTU bab10b731a, SoC and
+      analog pads c711dd9652). SGEN has no waveform (Open items).
 
 Exit: `ADC`, `TSENS`, `eTimer`, `eTimer_Freq_Measurement` and
 `SGEN_FlexPWM` run.
@@ -1124,12 +1151,25 @@ Exit: `ADC`, `TSENS`, `eTimer`, `eTimer_Freq_Measurement` and
 
 - [ ] FCCU (F, ch. 69/3): state machine (CONFIG, NORMAL, ALARM, FAULT),
       keys, fault injection, NCF status, error-out to the red LED path the
-      example uses.
-- [ ] MEMU (F, ch. 68), EIM (F, ch. 24): error reporting tables, ECC error
-      injection producing machine checks or MEMU records.
+      example uses. As built (`hw/misc/mpc5744p_fccu.c`): everything but
+      the red LED path, which is not checked against the `FCCU` example
+      yet; EOUT drives the FCCU_F0/F1 nets; NCF inputs are a SIL `FAULT`
+      target (`fccu:ncf:N`); the NMI is not wired and SWT_0 does not yet
+      reach NCF[14].
+- [x] MEMU (F, ch. 68), EIM (F, ch. 24): error reporting tables, ECC error
+      injection producing machine checks or MEMU records. As built
+      (`hw/misc/mpc5744p_memu.c`, `mpc5744p_eim.c`): MEMU records and
+      NCF[15-23]; EIM reports at channel enable, not on the access, since
+      RAM ECC is not modelled; no machine check.
 - [ ] C55FMC (F, ch. 32): program and erase interlocks, block locks, UTEST
       writes, ECC; the flash ROM device changes on program/erase.
-- [ ] STCU2 (R), CRC_0 (F, ch. 67), DCF records (ch. 9): defaults only.
+- [x] STCU2 (R), CRC_0 (F, ch. 67). As built: STCU2 self-test passes at
+      once (no faults for LBIST/MBIST to find), NCF[7-9]; CRC_0 all three
+      polynomials and options, bit-exact against the check values.
+- [ ] DCF records (ch. 9): defaults only.
+- [x] SMPU_0 (ch. 20), XBIC_0/1 (ch. 18), not in the first list: the SMPU
+      checks the core's accesses (an IOMMU in front of the system bus);
+      XBIC reports only EIR injection, to NCF[38] and NCF[59].
 
 Exit: `FCCU` and `FLASH_ECC_Error_Injection` run, including their exception
 handlers.
@@ -1158,26 +1198,28 @@ and passes T9; the LLVM fork's SPE2 intrinsic tests, compiled and run on
 None of the 20 examples uses these modules. They are here so every bus of
 the chip reaches the host (D14).
 
-- [ ] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
+- [x] ENET_0 (F, ch. 53) from `hw/net/imx_fec.c`: big-endian registers and
       buffer descriptors (53.4.5, 53.5.13), the MPC5744P interrupt lines, an
       MII PHY, the IEEE 1588 timer in virtual time; `-nic`/`-netdev` on the
       board.
-- [ ] FLEXRAY_0 (F at frame level, ch. 50): `flexray-bus` and
+- [x] FLEXRAY_0 (F at frame level, ch. 50): `flexray-bus` and
       `flexray-host-socket` (D14); POC states, coldstart with one other
       node, static and dynamic segments, message buffers, receive FIFOs,
       interrupts. Symbol windows and electrical wakeup are not modelled and
       log `LOG_UNIMP`.
-- [ ] SRX_0/1 (F, ch. 51): per-channel tick calibration and drift
+- [x] SRX_0/1 (F, ch. 51): per-channel tick calibration and drift
       compensation, fast and slow serial messages, 4-bit CRC (legacy and
       recommended) and 6-bit enhanced CRC, the SAE diagnostics from injected
       pulse errors, the fast-message FIFO, DMA and interrupts; chardev input
       (D14).
-- [ ] SIPI_0 (F, ch. 47) and LFAST_0 (S, ch. 48): SIPI initiator and target
+- [x] SIPI_0 (F, ch. 47) and LFAST_0 (S, ch. 48): SIPI initiator and target
       over the D14 socket protocol, all four channels with channel 2
       streaming, CRC and timeout errors in virtual time; LFAST link state,
       ping and PLL lock only.
-- [ ] Python peers for each bus in `tests/serial-roundtrip/busproto.py`;
-      one qtest per module (T4).
+- [x] Python peers for each bus in `tests/serial-roundtrip/busproto.py`;
+      one qtest per module (T4). The peers and `busproto.py` live in
+      `tests/e200/` for now (`enet_peer.py`, `flexray_peer.py`,
+      `sent_peer.py`, `zipwire_peer.py`).
 
 Exit: for each bus, a two-QEMU test and a host-peer test pass: Ethernet
 frames echoed through `tap0` and through `-netdev stream`, FlexRay frames in
@@ -1315,7 +1357,7 @@ serial boot, spike S1 if it was deferred.
 | DSPI_0-3 | 0xFFE70000, 0xFFE74000, 0xFBE70000, 0xFBE74000 | 49 | F | Q8 | SPI, SPI_DMA |
 | CAN_0-2 | 0xFFEC0000, 0xFFEC4000, 0xFFEC8000 | 45 | F | Q8 | FlexCAN |
 | ADC_0-3, TSENS | 0xFBE00000, 0xFFE04000, 0xFBE08000, 0xFFE0C000 | 35-37 | F | Q9 | ADC, TSENS |
-| ETIMER_0-2 | 0xFBC20000, 0xFFC24000, 0xFBC28000 | 39 | F | Q9 | eTimer, eTimer_Freq |
+| ETIMER_0-2 | 0xFBC20000, 0xFFC24000, 0xFBC28000 | 39 | F (done) | Q9 | eTimer, eTimer_Freq |
 | FlexPWM_0/1, SGEN_0, CTU_0/1 | 0xFBC00000/0xFFC04000, 0xFBC40000, 0xFBC10000/0xFFC14000 | 40, 38, 41 | F (partial) | Q9 | SGEN_FlexPWM |
 | FCCU, MEMU, EIM | 0xFBF58000, 0xFFF50000, 0xFC07C000 | 69, 68, 24 | F | Q10 | FCCU, FLASH_ECC |
 | C55FMC | 0xFFFE0000 | 32 | F | Q10 | FLASH_ECC |
@@ -1418,7 +1460,7 @@ own base.
 | Q5 EFPU2 and SPE 1.1 engine | not started |
 | Q6 Clocks, modes, platform | not started |
 | Q7 Interrupts, timers, GPIO | in progress (2026-12-04): INTC_0 in software vector mode, PIT_0 and SIUL2 (GPIO and external interrupts, with the board's LED and buttons); STM, eTimer not started |
-| Q8 Communication, DMA | in progress (2026-12-04): FlexCAN_0-2 message buffers on a `can-bus` (`-M devkit-mpc5744p,canbus0=<id>`); Rx FIFO, DSPI, DMA not started |
+| Q8 Communication, DMA | in progress (2026-12-04): FlexCAN_0-2 message buffers on a `can-bus` (`-M devkit-mpc5744p,canbus0=<id>`); Rx FIFO, DSPI not started; eDMA and DMAMUX done (2026-12-19) |
 | Q9 Analog, motor control | in progress (2026-12-04): ADC_1 with software-started conversions and settable inputs; the rest not started |
 | Q10 Safety, flash | not started |
 | Q11 SPE2, e200z760n3 | not started |
@@ -1445,6 +1487,27 @@ and XCP on FlexCAN_0, ADC_1 channel 6).
   allow-list of D3. Not done: ESR[VLEMI], `se_dnh`/`e_dnh`, `se_illegal` as
   a debug event, the disassembler, a `tests/e200` VLE image.
 - `hw/intc/mpc5744p_intc.c`: software vector mode only.
+  Software vector mode is complete for the RTOS tick (2026-12-19): the
+  qtest `mpc5744p-pit/rtos-tick` runs PIT_0 channel 0 through vector 226
+  with IACKR/EOIR, a lower-priority software-interrupt yield that the tick
+  preempts, 1000 periods without a lost tick, and `ldval-next-reload`
+  checks that a new LDVAL applies at the next reload.
+- Done 2026-12-19, with the above:
+  - INTC hardware vector mode: the CPU has an `ext_vector_cb` hook
+    (`target/ppc/cpu.h`), called as the core takes the external input;
+    the INTC acknowledges there and the core branches to
+    `IVPR | vector << 2`. Tested on all three cores by `devkit_irq`
+    (an entry at `__vectors + 226 * 4`) and by the qtest
+    `mpc5744p-intc/hw-vector-iackr`. Open question: vectors 0-47 give
+    offsets that overlap the fixed exception slots 0x00-0xBF; check
+    MPC5744PRM 15.8.5.5 and 22.x for an offset that the INTC adds.
+  - PIT chained channels (TCTRL[CHN]): qtest `mpc5744p-pit/chained`.
+  - STM_0 (`hw/timer/mpc5744p_stm.c`): counter, prescaler, four compare
+    channels on INTC vectors 36-39; qtest `mpc5744p-stm-test`.
+  - SWT_0 interrupt-then-reset: already in the model; its interrupt now
+    reaches INTC vector 32 (qtest `mpc5744p-swt/interrupt-to-intc`).
+  - The SWT_0 (32) and STM_0 (36-39) vector numbers are not yet checked
+    against the RM's interrupt table: no copy of it is in this tree.
 - `hw/timer/mpc5744p_pit.c`: clocked by a fixed `clock-frequency` property
   (40 MHz) until MC_CGM exists (Q6).
 - `hw/net/can/mpc5744p_flexcan.c`: written new, because
@@ -1571,9 +1634,15 @@ Still different from the board:
   flags, the ADC_EOC interrupt, calibration that passes at once); the
   `ADC_MPC5744P` example shows the potentiometer on the LED. The length of
   a conversion (INPSAMP + 60 cycles) is an estimate to check on the board.
-  CTU and external triggers, DMA, the watchdog thresholds and the self
-  test are not modelled, and ADC_0, ADC_2 and ADC_3 are still
-  unimplemented slots (Q9).
+  Since 2026-12-19: ADC_0-3 all exist (EOC, ER, WD on INTC 496 + 4n + 0-2;
+  only ADC_1 EOC = 500 is checked against the RM), with external and
+  injected triggers (GPIO "trigger", "jtrigger"), CTU triggers (GPIO
+  "ctu-trigger"[16]; no CTU model drives them yet), DMA requests (GPIO
+  "dma-req", "dma-ack"; no eDMA yet), presampling and the 16 analog
+  watchdogs with ADC_WD. The self test passes like the calibration and
+  ADC_ER is never raised. To check against the RM: CWSELR field order,
+  PSCR[PREVAL0] encoding, MCR[EDGE] polarity, the vector numbers. TSENS
+  is still open.
 - **Clocks.** The 40 MHz XOSC, PLLDIG, MC_CGM and MC_ME are not modelled
   (Q6); the mode transition loops end because `MC_ME_GS` reads 0.
 - **MSCR reset value** (0x00840000, from the register figure of 16.2.11) and
@@ -1581,6 +1650,47 @@ Still different from the board:
 
 ## Open items
 
+- **Safety modules (Q10).** No safety manual is in the references; these
+  come from MPC5744PRM and its Addendum alone. CRC-8 polynomial (an image
+  in the RM; 0x1D assumed, "CRC-8 VDA CAN"), SWAP_BYTEWISE meaning and the
+  POLYG reset of context 2. FCCU: EOUT high impedance (driven low), slow
+  switching, glitch filter, whether the alarm timer restarts or resumes
+  after FAULT, which NCFs NCFF may set, the NMI and its masking, which
+  resets reset the FCCU. MEMU: per-source overflow, whether a QEMU reset
+  is a power-on reset for the tables. EIM: injection is reported at
+  enable, address 0. STCU2: the RUNSW start bit (bit 0 assumed), the
+  reset after a shutdown test. SMPU: DSI/ISI (20.1.2) or machine check
+  (Table 15-27) for a refused core access; e200 does not deliver either
+  yet; EDR attributes from MEMTXATTRS_UNSPECIFIED. XBIC_0/1 NCF numbers
+  (38, 59) are a reading of Addendum Table 2-22, not stated there.
+
+- **SWT reset cause.** An SWT reset request is FCCU fault NCF[14]
+  (MPC5744PRM 7.9.2), and the FCCU reaction to it, which resets to "no
+  reset reaction" (2.4.13, FCCU_NCFS_CFG0 = 0), decides whether MC_RGM
+  reports a short (F_FCCU_SOFT) or long (F_FCCU_HARD) functional reset.
+  Until the FCCU is modelled the SWT still resets through `-action
+  watchdog`, MC_RGM sets no flag for it and logs LOG_UNIMP. The FCCU model
+  should take the SWT's `reset-request` line and drive the RGM's
+  `event` inputs MPC5744P_RGM_EV_FCCU_SOFT/HARD by NCFS_CFG. The board would also show
+  whether startup code configures NCF[14] at all.
+- **HALT0 and STOP0.** MC_ME logs them as LOG_UNIMP and stays in its mode.
+  Building them needs the core halted until an interrupt (HALT0) or a WKPU
+  or interrupt wakeup (STOP0), the abort rules of 59.4.2.6-59.4.2.7, and
+  the NMI masking of the FCCU NMI/WKPU interface (Addendum 3.7.5).
+- **WKPU NMI destination.** NCR[NDSS0] = 00 asks for a non-maskable
+  interrupt, but the e200 core model has no NMI input
+  (`PPCE500_INPUT_*`). Which core exception the e200z4251n3 takes for it
+  is to be read from the e200z4 manual before the input is added.
+- **eDMA and DMAMUX gaps** (ch. 22, 23). MPC5744PRM leaves open, and
+  the model logs LOG_UNIMP for: which ES bit a reserved SSIZE/DSIZE sets
+  (22.3.19 says only "a configuration error"; the model sets VLD and
+  ERRCHN alone); whether GPE and CPE set an ERR bit or raise the error
+  interrupt (the model sets ES only, VLD included); a bus error while
+  loading a scatter/gather TCD. To settle on the board. Not wired yet:
+  the LINFlexD DMA requests (they need UART FIFO mode, not modelled; the
+  outputs exist and stay low), the ADC DMA request on this branch (the
+  ADC model here has none), and the PIT triggers of Table 7-17 (the PIT
+  has no trigger outputs).
 - **IDs.** PVR, SVR and PIR reset values of the e200z4251n3 are not in
   MPC5744PRM; Table 7-2 gives only the SPR numbers. SIUL2_MIDR1/MIDR2 are in
   Table 7-3 (7.4.1.2): MIDR1 = 0x5744_3413 (mask 1N15P) or 0x5744_3412
@@ -1611,6 +1721,17 @@ Still different from the board:
   a pulse generator, or another board's timer output); a second Zipwire
   device. Without one, that bus's board-side test skips, and QEMU is checked
   against the Python peer and the RM only.
+- **Q14 model choices the RM does not settle.** FlexRay: no single-node
+  start in the RM, so a lone coldstarter fails unless the fork's
+  `coldstart-alone` property is set; injected CRC errors report as syntax
+  errors; the cycle counter filter equations were lost in the text
+  extraction and use `(cycle & mask) == (value & mask)`. SENT: the CRC-6
+  bit order (SAE J2716 is not in `reference/`), the serial message
+  detector, which entry a FIFO overflow overwrites, and why GBL_STATUS has
+  no vector. SIPI: 47.5 says the target works from reset, but MCR resets
+  to disabled, so the model needs MOEN; the split of errors between the
+  Error 1 and Error 2 vectors; the halfword address bit; TOR = 0 as no
+  timeout. Check each against the board once an adapter exists.
 - **AVX-512 test host** (Q5, Q11): the build host has no AVX-512, so the
   AVX-512 BW/VL and VNNI helper variants (D11.4) cannot run there. They
   need an AVX-512 machine or an instruction emulator such as Intel SDE for
@@ -1635,6 +1756,18 @@ Still different from the board:
 - **`e_sc` and `se_rfgi`** appear in PowerISA 2.07B Book VLE but in none of
   the e200 manuals (`plans/ppc-vle-e200.md` Open items); all three models
   treat them as illegal.
+- **SGEN output frequency.** Equation 16 of 38.4 (output frequency from
+  IOFREQ and SGEN_CLK) is an image missing from the manual's text; the
+  model exposes IOFREQ only. Read it from the PDF page or measure on the
+  board.
+- **CTU ETIMERx_TRG.** The manual names no consumer of the CTU's
+  ETIMER0_TRG/ETIMER1_TRG outputs on the MPC5744P (the eTimer AUX inputs
+  are not listed in chapter 7 either); both are unconnected.
+- **CTU details.** Whether a TGSISR_RE write loads at once (modelled so),
+  and what a command for an ADC with CTUEN clear does (the list waits).
+- **eTimer details.** A capture into a full FIFO (dropped), ICF with more
+  than CFWM entries, OUTMODE 5/6 on a rising edge, and OUTMODE 4 against
+  CMPMODE: the code follows the most literal reading; check on the board.
 - **Not modelled:** the lockstep checker core (its only visible effect is
   through FCCU fault injection, which Q10 models directly), Nexus/JTAG,
   cache contents and timing, BAM serial boot, DCF records beyond defaults.

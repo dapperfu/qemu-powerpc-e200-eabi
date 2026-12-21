@@ -124,6 +124,8 @@ typedef struct DevkitMPC5744PMachineState {
     uint32_t sil_sync_timeout_ms;
     bool built;
     CanBusState *canbus[MPC5744P_NUM_FLEXCAN];
+    FlexRayBusState *flexraybus0;
+    int fccu_eout[2];       /* part drives of FCCU_F0, FCCU_F1 */
 } DevkitMPC5744PMachineState;
 
 DECLARE_INSTANCE_CHECKER(DevkitMPC5744PMachineState, DEVKIT_MPC5744P_MACHINE,
@@ -162,6 +164,19 @@ static int devkit_net(DevkitMPC5744PMachineState *dms, const char *name)
 
     assert(net >= 0);
     return net;
+}
+
+/*
+ * The FCCU's EOUT[n] on the dedicated pad FCCU_Fn, which has no SIUL2
+ * port: the FCCU drives the net itself, push-pull. Through J171 the SBC
+ * watches both pads.
+ */
+static void devkit_fccu_eout(void *opaque, int n, int level)
+{
+    DevkitMPC5744PMachineState *dms = opaque;
+    E200BoardDrive d = { .kind = E200_BOARD_DRIVE_STRONG, .value = !!level };
+
+    e200_board_part_drive(&dms->board, dms->fccu_eout[n], &d);
 }
 
 /* The net that @pad is on, or -1 */
@@ -333,8 +348,21 @@ static void devkit_mpc5744p_init(MachineState *machine)
         object_property_set_link(OBJECT(&dms->soc.flexcan[i]), "canbus",
                                  OBJECT(dms->canbus[i]), &error_fatal);
     }
+    /* FlexRay_0: whether the board brings its pins out is unknown */
+    object_property_set_link(OBJECT(&dms->soc.flexray), "flexraybus",
+                             OBJECT(dms->flexraybus0), &error_fatal);
     sysbus_realize(SYS_BUS_DEVICE(soc), &error_fatal);
     e200_board_wire_siul2(&dms->board, &dms->soc.siul2);
+    for (i = 0; i < 2; i++) {
+        g_autofree char *net = g_strdup_printf("FCCU_F%d", i);
+
+        dms->fccu_eout[i] = e200_board_add_part_drive(&dms->board,
+                                                      devkit_net(dms, net),
+                                                      "U_MCU FCCU");
+        qdev_connect_gpio_out_named(DEVICE(&dms->soc.fccu), "eout", i,
+                                    qemu_allocate_irq(devkit_fccu_eout,
+                                                      dms, i));
+    }
 
     for (i = 0; i < ARRAY_SIZE(devkit_adc1); i++) {
         g_autofree char *prop = g_strdup_printf("input[%d]",
@@ -343,7 +371,7 @@ static void devkit_mpc5744p_init(MachineState *machine)
 
         if (net >= 0) {
             e200_board_add_analog_sink(&dms->board, net,
-                                       OBJECT(&dms->soc.adc1), prop, 12,
+                                       OBJECT(&dms->soc.adc[1]), prop, 12,
                                        devkit_net(dms, "VDD_AREF"));
         }
     }
@@ -545,6 +573,12 @@ static void devkit_mpc5744p_instance_init(Object *obj)
     object_property_set_description(obj, "sil-sync-timeout-ms",
         "Report an ERROR when the harness leaves a SYNC unanswered this "
         "long, in milliseconds of host time (0: never)");
+    object_property_add_link(obj, "flexraybus0", TYPE_FLEXRAY_BUS,
+                             (Object **)&dms->flexraybus0,
+                             object_property_allow_set_link, 0);
+    object_property_set_description(obj, "flexraybus0",
+        "FlexRay bus for FLEXRAY_0 (-object flexray-bus); a host node "
+        "joins it with -object flexray-host-socket");
     /* canbus0 is FlexCAN_0, on the board's transceiver: -object can-bus */
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("canbus%d", i);

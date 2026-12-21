@@ -61,6 +61,8 @@
 #define PAD(port, n)    (((port) - 'A') * 16 + (n))
 
 /* INTC (21.5) */
+#define INTC_BCR        (INTC + 0x00)
+#define INTC_BCR_HVEN0  0x00000001u
 #define INTC_CPR0       (INTC + 0x10)
 #define INTC_IACKR0     (INTC + 0x20)
 #define INTC_EOIR0      (INTC + 0x30)

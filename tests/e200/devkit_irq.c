@@ -20,7 +20,9 @@
  *     through the saved r3;
  *   - INTC: a software-settable interrupt, masked by MSR[EE] and by
  *     INTC_CPR0 until they let it through;
- *   - timer: PIT_0 channel 0, three periods through INTC vector 226;
+ *   - timer: PIT_0 channel 0, three periods through INTC vector 226,
+ *     in software vector mode and then in hardware vector mode, where
+ *     the core enters at IVPR + 226 * 4 (devkit_crt0.S);
  *   - ADC: an end-of-chain interrupt of ADC_1 (vector 500) with the
  *     result of the conversion;
  *   - GPIO and SIUL2 external interrupts: PA3 (J1-2, REQ3) driven by its
@@ -186,6 +188,27 @@ static void test_pit(void)
     check_eq("PIT_0 TFLG0 after the stop", REG32(PIT_TFLG(0)), 0);
 }
 
+/* The same in INTC hardware vector mode (MPC5744PRM 15.8.5.5) */
+extern volatile int __hw_vector_entries;
+
+static void test_pit_hw_vector(void)
+{
+    pit_count = 0;
+    __hw_vector_entries = 0;
+    REG32(INTC_BCR) = INTC_BCR_HVEN0;
+    REG32(PIT_TCTRL(0)) = PIT_TCTRL_TIE | PIT_TCTRL_TEN;
+    irq_enable();
+    check_eq("PIT_0 interrupts, hardware vector mode",
+             wait_for(&pit_count, 3) >= 3, 1);
+    irq_disable();
+    REG32(PIT_TCTRL(0)) = 0;
+    REG32(PIT_TFLG(0)) = PIT_TFLG_TIF;
+    check_eq("entries at IVPR + 226 * 4",
+             __hw_vector_entries == pit_count, 1);
+    check_eq("INTC_CPR0 after hardware vector mode", REG32(INTC_CPR0), 0);
+    REG32(INTC_BCR) = 0;
+}
+
 /* ADC_1 */
 
 static void adc_isr(void)
@@ -296,6 +319,7 @@ int main(void)
     test_exceptions();
     test_intc();
     test_pit();
+    test_pit_hw_vector();
     test_adc();
     test_gpio_eirq();
 

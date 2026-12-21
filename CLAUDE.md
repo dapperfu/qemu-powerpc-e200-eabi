@@ -70,7 +70,9 @@ model in `user.name`; the `Assisted-by:` trailer carries that. If
 - Run `scripts/checkpatch.pl` on each commit before committing it.
 - New behaviour comes with a test: a qtest in `tests/qtest/` for a device
   model, a guest program in `tests/e200/` for CPU and instruction behaviour.
-- Build the `ppc-softmmu` target and run its tests before committing:
+- The e200 boards are built into `qemu-system-e200` (the `e200-softmmu`
+  target), not `qemu-system-ppc`. Build `e200-softmmu` and `ppc-softmmu`
+  and run their tests before committing: `make check-qtest-e200` and
   `make check-qtest-ppc` in the build directory, and
   `make -C tests/e200 check check-devkit` (see `tests/e200/Makefile` for the
   `LLVM_TOOLCHAIN_DIR` and `QEMU` settings).

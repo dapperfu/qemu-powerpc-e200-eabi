@@ -288,6 +288,7 @@ static void test_pin_table(void)
 #define DRIVE_PULL_UP   0x10
 #define DRIVE_IBE       0x20
 #define DRIVE_NULL      0x40
+#define DRIVE_MODULE    0x80
 #define LEVEL_UNDEFINED 2
 
 static int pad_drive(QTestState *qts, int pad)
@@ -318,10 +319,13 @@ static void test_pad_drive(void)
     qtest_writel(qts, MSCR(pa3), MSCR_OBE | MSCR_ODE | MSCR_PUE | MSCR_PUS);
     g_assert_cmpint(pad_drive(qts, pa3), ==,
                     DRIVE_NONE | DRIVE_PULL_UP);
-    /* A module function owns the pad: ETC3 of eTimer_0 (Table 4-7) */
+    /*
+     * A module function owns the pad: ETC3 of eTimer_0 (Table 4-7), which
+     * leaves it undriven while CTRL2[OEN] is 0
+     */
     qtest_writel(qts, MSCR(pa3), MSCR_OBE | MSCR_PUE | 1);
     g_assert_cmpint(pad_drive(qts, pa3), ==,
-                    DRIVE_PERIPH | DRIVE_PULL_DOWN);
+                    DRIVE_MODULE | DRIVE_NONE | DRIVE_PULL_DOWN);
     /* A reserved SSS is the null state, whatever else the MSCR says */
     qtest_writel(qts, MSCR(pb5), MSCR_OBE | MSCR_IBE | 7);
     g_assert_cmpint(pad_drive(qts, pb5), ==, DRIVE_NULL);

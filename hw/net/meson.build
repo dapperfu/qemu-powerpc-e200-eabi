@@ -73,3 +73,7 @@ endif
 system_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2838_genet.c'))
 
 subdir('can')
+
+system_ss.add(when: 'CONFIG_MPC5744P_FLEXRAY', if_true: files('mpc5744p_flexray.c'))
+system_ss.add(when: 'CONFIG_MPC5744P_SRX', if_true: files('mpc5744p_srx.c'))
+system_ss.add(when: 'CONFIG_MPC5744P_ZIPWIRE', if_true: files('mpc5744p_sipi.c', 'mpc5744p_lfast.c'))

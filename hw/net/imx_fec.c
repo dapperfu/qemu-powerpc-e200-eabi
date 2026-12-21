@@ -29,6 +29,8 @@
 #include "system/dma.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
+#include "qemu/timer.h"
+#include "qemu/host-utils.h"
 #include "net/checksum.h"
 #include "net/eth.h"
 #include "trace.h"
@@ -201,6 +203,26 @@ static const VMStateDescription vmstate_imx_eth_txdescs = {
     }
 };
 
+static bool imx_eth_ptp_needed(void *opaque)
+{
+    IMXFECState *s = IMX_FEC(opaque);
+
+    return s->ptp_clock_hz != 0;
+}
+
+static const VMStateDescription vmstate_imx_eth_ptp = {
+    .name = "imx.fec/ptp",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = imx_eth_ptp_needed,
+    .fields = (const VMStateField[]) {
+         VMSTATE_UINT32(ptp_base_val, IMXFECState),
+         VMSTATE_INT64(ptp_base_ns, IMXFECState),
+         VMSTATE_TIMER_PTR(ptp_timer, IMXFECState),
+         VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_imx_eth = {
     .name = TYPE_IMX_FEC,
     .version_id = 3,
@@ -213,11 +235,76 @@ static const VMStateDescription vmstate_imx_eth = {
     },
     .subsections = (const VMStateDescription * const []) {
         &vmstate_imx_eth_txdescs,
+        &vmstate_imx_eth_ptp,
         NULL
     },
 };
 
 static void imx_eth_update(IMXFECState *s);
+
+/*
+ * IEEE 1588 timer (ENET_ATCR and the registers after it), run in virtual
+ * time when ptp-clock-hz is set; the i.MX boards leave it at 0 and keep
+ * the timer stopped. ATVR counts ATINC[INC] ns per ENET_TIME_CLK cycle
+ * and wraps at ATPER, setting EIR[TS_TIMER] when ATCR[PEREN] is set
+ * (MPC5744PRM 53.5.12).
+ */
+static uint32_t imx_eth_ptp_period(IMXFECState *s)
+{
+    return s->regs[ENET_ATPER] ? s->regs[ENET_ATPER] : UINT32_MAX;
+}
+
+static uint64_t imx_eth_ptp_ticks(IMXFECState *s, int64_t now)
+{
+    return muldiv64(now - s->ptp_base_ns, s->ptp_clock_hz,
+                    NANOSECONDS_PER_SECOND);
+}
+
+static uint32_t imx_eth_ptp_now(IMXFECState *s)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    uint64_t val;
+
+    if (!s->ptp_clock_hz || !(s->regs[ENET_ATCR] & ENET_ATCR_EN)) {
+        return s->ptp_base_val;
+    }
+    val = s->ptp_base_val +
+          imx_eth_ptp_ticks(s, now) * (s->regs[ENET_ATINC] & 0x7f);
+    return val % imx_eth_ptp_period(s);
+}
+
+static void imx_eth_ptp_arm(IMXFECState *s)
+{
+    uint32_t inc = s->regs[ENET_ATINC] & 0x7f;
+    uint64_t ticks;
+
+    if (!s->ptp_clock_hz || !inc || !(s->regs[ENET_ATCR] & ENET_ATCR_EN)) {
+        timer_del(s->ptp_timer);
+        return;
+    }
+    ticks = DIV_ROUND_UP(imx_eth_ptp_period(s) - s->ptp_base_val, inc);
+    timer_mod(s->ptp_timer, s->ptp_base_ns +
+              muldiv64(ticks, NANOSECONDS_PER_SECOND, s->ptp_clock_hz) + 1);
+}
+
+/* Start counting again from the current value, after a setting change */
+static void imx_eth_ptp_rebase(IMXFECState *s)
+{
+    s->ptp_base_val = imx_eth_ptp_now(s);
+    s->ptp_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+}
+
+static void imx_eth_ptp_wrap(void *opaque)
+{
+    IMXFECState *s = opaque;
+
+    imx_eth_ptp_rebase(s);
+    if (s->regs[ENET_ATCR] & ENET_ATCR_PEREN) {
+        s->regs[ENET_EIR] |= ENET_INT_TS_TIMER;
+    }
+    imx_eth_ptp_arm(s);
+    imx_eth_update(s);
+}
 
 /*
  * The MII phy could raise a GPIO to the processor which in turn
@@ -280,33 +367,88 @@ static void imx_phy_write(IMXFECState *s, int reg, uint32_t val)
     lan9118_phy_write(&s->mii, reg, val);
 }
 
-static void imx_fec_read_bd(IMXFECBufDesc *bd, dma_addr_t addr)
+/*
+ * With big-endian=on (the MPC57xx ENET) descriptors are big-endian unless
+ * ECR[DBSWP] is set: each 32-bit word then holds the halfwords of the
+ * little-endian layout the other way round, so swapping each word gives
+ * the layout of IMXFECBufDesc and IMXENETBufDesc (MPC5744PRM 53.6.3).
+ */
+static void imx_eth_swap_bd(IMXFECState *s, void *bd, size_t size)
+{
+    uint32_t *w = bd;
+    size_t i;
+
+    if (!s->big_endian || (s->regs[ENET_ECR] & ENET_ECR_DSBWP)) {
+        return;
+    }
+    for (i = 0; i < size / 4; i++) {
+        w[i] = bswap32(w[i]);
+    }
+}
+
+static void imx_fec_read_bd(IMXFECState *s, IMXFECBufDesc *bd,
+                            dma_addr_t addr)
 {
     dma_memory_read(&address_space_memory, addr, bd, sizeof(*bd),
                     MEMTXATTRS_UNSPECIFIED);
+    imx_eth_swap_bd(s, bd, sizeof(*bd));
 
     trace_imx_fec_read_bd(addr, bd->flags, bd->length, bd->data);
 }
 
-static void imx_fec_write_bd(IMXFECBufDesc *bd, dma_addr_t addr)
+static void imx_fec_write_bd(IMXFECState *s, IMXFECBufDesc *bd,
+                             dma_addr_t addr)
 {
-    dma_memory_write(&address_space_memory, addr, bd, sizeof(*bd),
+    IMXFECBufDesc out = *bd;
+
+    imx_eth_swap_bd(s, &out, sizeof(out));
+    dma_memory_write(&address_space_memory, addr, &out, sizeof(out),
                      MEMTXATTRS_UNSPECIFIED);
 }
 
-static void imx_enet_read_bd(IMXENETBufDesc *bd, dma_addr_t addr)
+static void imx_enet_read_bd(IMXFECState *s, IMXENETBufDesc *bd,
+                             dma_addr_t addr)
 {
     dma_memory_read(&address_space_memory, addr, bd, sizeof(*bd),
                     MEMTXATTRS_UNSPECIFIED);
+    imx_eth_swap_bd(s, bd, sizeof(*bd));
 
     trace_imx_enet_read_bd(addr, bd->flags, bd->length, bd->data,
                    bd->option, bd->status);
 }
 
-static void imx_enet_write_bd(IMXENETBufDesc *bd, dma_addr_t addr)
+static void imx_enet_write_bd(IMXFECState *s, IMXENETBufDesc *bd,
+                              dma_addr_t addr)
 {
-    dma_memory_write(&address_space_memory, addr, bd, sizeof(*bd),
+    IMXENETBufDesc out = *bd;
+
+    imx_eth_swap_bd(s, &out, sizeof(out));
+    dma_memory_write(&address_space_memory, addr, &out, sizeof(out),
                      MEMTXATTRS_UNSPECIFIED);
+}
+
+/*
+ * The MPC57xx ENET has one interrupt line per source group (MPC5744PRM
+ * Table 7-16: timer, transmit, receive, and error and generic), driven
+ * on the "irq-split" outputs; the two i.MX lines are not changed.
+ */
+static void imx_eth_update_split_irqs(IMXFECState *s)
+{
+    static const uint32_t group[IMX_ETH_NUM_SPLIT_IRQS] = {
+        [IMX_ETH_IRQ_TIMER] = ENET_INT_TS_AVAIL | ENET_INT_TS_TIMER,
+        [IMX_ETH_IRQ_TX]    = ENET_INT_TXF | ENET_INT_TXB,
+        [IMX_ETH_IRQ_RX]    = ENET_INT_RXF | ENET_INT_RXB,
+        [IMX_ETH_IRQ_ERR]   = ENET_INT_HB | ENET_INT_BABR | ENET_INT_BABT |
+                              ENET_INT_GRA | ENET_INT_MII |
+                              ENET_INT_EBERR | ENET_INT_LC | ENET_INT_RL |
+                              ENET_INT_UN | ENET_INT_PLR | ENET_INT_WAKEUP,
+    };
+    uint32_t pending = s->regs[ENET_EIR] & s->regs[ENET_EIMR];
+    int i;
+
+    for (i = 0; i < IMX_ETH_NUM_SPLIT_IRQS; i++) {
+        qemu_set_irq(s->irq_split[i], !!(pending & group[i]));
+    }
 }
 
 static void imx_eth_update(IMXFECState *s)
@@ -348,6 +490,8 @@ static void imx_eth_update(IMXFECState *s)
     } else {
         qemu_set_irq(s->irq[0], 0);
     }
+
+    imx_eth_update_split_irqs(s);
 }
 
 static void imx_fec_do_tx(IMXFECState *s)
@@ -360,7 +504,7 @@ static void imx_fec_do_tx(IMXFECState *s)
         IMXFECBufDesc bd;
         int len;
 
-        imx_fec_read_bd(&bd, addr);
+        imx_fec_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_R) == 0) {
 
             /* Run out of descriptors to transmit.  */
@@ -387,7 +531,7 @@ static void imx_fec_do_tx(IMXFECState *s)
         s->regs[ENET_EIR] |= ENET_INT_TXB;
         bd.flags &= ~ENET_BD_R;
         /* Write back the modified descriptor.  */
-        imx_fec_write_bd(&bd, addr);
+        imx_fec_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_TDSR];
@@ -442,7 +586,7 @@ static void imx_enet_do_tx(IMXFECState *s, uint32_t index)
         IMXENETBufDesc bd;
         int len;
 
-        imx_enet_read_bd(&bd, addr);
+        imx_enet_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_R) == 0) {
             /* Run out of descriptors to transmit.  */
 
@@ -489,7 +633,7 @@ static void imx_enet_do_tx(IMXFECState *s, uint32_t index)
         }
         bd.flags &= ~ENET_BD_R;
         /* Write back the modified descriptor.  */
-        imx_enet_write_bd(&bd, addr);
+        imx_enet_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[tdsr];
@@ -516,7 +660,7 @@ static void imx_eth_enable_rx(IMXFECState *s, bool flush)
 {
     IMXFECBufDesc bd;
 
-    imx_fec_read_bd(&bd, s->rx_descriptor);
+    imx_fec_read_bd(s, &bd, s->rx_descriptor);
 
     s->regs[ENET_RDAR] = (bd.flags & ENET_BD_E) ? ENET_RDAR_RDAR : 0;
 
@@ -558,6 +702,12 @@ static void imx_eth_reset(DeviceState *d)
         s->regs[ENET_TIPG]  = 0x0000000c;
         s->regs[ENET_FTRL]  = 0x000007ff;
         s->regs[ENET_ATPER] = 0x3b9aca00;
+    }
+
+    s->ptp_base_val = 0;
+    s->ptp_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    if (s->ptp_timer) {
+        timer_del(s->ptp_timer);
     }
 
     s->rx_descriptor = 0;
@@ -719,12 +869,42 @@ static void imx_enet_write(IMXFECState *s, uint32_t index, uint32_t value)
         s->regs[index] = value & 0x000000C7;
         break;
     case ENET_ATCR:
-        s->regs[index] = value & 0x00002a9d;
+        if (!s->ptp_clock_hz) {
+            s->regs[index] = value & 0x00002a9d;
+            break;
+        }
+        imx_eth_ptp_rebase(s);
+        if (value & ENET_ATCR_RESTART) {
+            s->ptp_base_val = 0;
+        }
+        if (value & ENET_ATCR_CAPTURE) {
+            s->regs[ENET_ATVR] = s->ptp_base_val;
+        }
+        if (value & (ENET_ATCR_OFFEN | ENET_ATCR_PINPER | ENET_ATCR_SLAVE)) {
+            qemu_log_mask(LOG_UNIMP, "[%s]%s: ATCR offset event, period "
+                          "pin and slave mode are not modelled\n",
+                          TYPE_IMX_FEC, __func__);
+        }
+        /* RESTART and CAPTURE read as 0 once done */
+        s->regs[index] = value & 0x00002a9d &
+                         ~(ENET_ATCR_RESTART | ENET_ATCR_CAPTURE);
+        imx_eth_ptp_arm(s);
         break;
     case ENET_ATVR:
-    case ENET_ATOFF:
-    case ENET_ATPER:
         s->regs[index] = value;
+        if (s->ptp_clock_hz) {
+            imx_eth_ptp_rebase(s);
+            s->ptp_base_val = value;
+            imx_eth_ptp_arm(s);
+        }
+        break;
+    case ENET_ATOFF:
+        s->regs[index] = value;
+        break;
+    case ENET_ATPER:
+        imx_eth_ptp_rebase(s);
+        s->regs[index] = value;
+        imx_eth_ptp_arm(s);
         break;
     case ENET_ATSTMP:
         /* ATSTMP is read only */
@@ -733,9 +913,15 @@ static void imx_enet_write(IMXFECState *s, uint32_t index, uint32_t value)
         break;
     case ENET_ATCOR:
         s->regs[index] = value & 0x7fffffff;
+        if (s->ptp_clock_hz && value) {
+            qemu_log_mask(LOG_UNIMP, "[%s]%s: ATCOR correction is not "
+                          "modelled\n", TYPE_IMX_FEC, __func__);
+        }
         break;
     case ENET_ATINC:
+        imx_eth_ptp_rebase(s);
         s->regs[index] = value & 0x00007f7f;
+        imx_eth_ptp_arm(s);
         break;
     case ENET_TGSR:
         /* implement clear timer flag */
@@ -979,7 +1165,7 @@ static ssize_t imx_fec_receive(NetClientState *nc, const uint8_t *buf,
 
     addr = s->rx_descriptor;
     while (size > 0) {
-        imx_fec_read_bd(&bd, addr);
+        imx_fec_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_E) == 0) {
             /* No descriptors available.  Bail out.  */
             /*
@@ -1021,7 +1207,7 @@ static ssize_t imx_fec_receive(NetClientState *nc, const uint8_t *buf,
         } else {
             s->regs[ENET_EIR] |= ENET_INT_RXB;
         }
-        imx_fec_write_bd(&bd, addr);
+        imx_fec_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_RDSR];
@@ -1079,7 +1265,7 @@ static ssize_t imx_enet_receive(NetClientState *nc, const uint8_t *buf,
 
     addr = s->rx_descriptor;
     while (size > 0) {
-        imx_enet_read_bd(&bd, addr);
+        imx_enet_read_bd(s, &bd, addr);
         if ((bd.flags & ENET_BD_E) == 0) {
             /* No descriptors available.  Bail out.  */
             /*
@@ -1145,7 +1331,7 @@ static ssize_t imx_enet_receive(NetClientState *nc, const uint8_t *buf,
                 s->regs[ENET_EIR] |= ENET_INT_RXB;
             }
         }
-        imx_enet_write_bd(&bd, addr);
+        imx_enet_write_bd(s, &bd, addr);
         /* Advance to the next descriptor.  */
         if ((bd.flags & ENET_BD_W) != 0) {
             addr = s->regs[ENET_RDSR];
@@ -1179,6 +1365,14 @@ static const MemoryRegionOps imx_eth_ops = {
     .endianness            = DEVICE_NATIVE_ENDIAN,
 };
 
+static const MemoryRegionOps imx_eth_be_ops = {
+    .read                  = imx_eth_read,
+    .write                 = imx_eth_write,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+    .endianness            = DEVICE_BIG_ENDIAN,
+};
+
 static void imx_eth_cleanup(NetClientState *nc)
 {
     IMXFECState *s = IMX_FEC(qemu_get_nic_opaque(nc));
@@ -1201,11 +1395,14 @@ static void imx_eth_realize(DeviceState *dev, Error **errp)
     IMXFECState *s = IMX_FEC(dev);
     SysBusDevice *sbd = SYS_BUS_DEVICE(dev);
 
-    memory_region_init_io(&s->iomem, OBJECT(dev), &imx_eth_ops, s,
+    memory_region_init_io(&s->iomem, OBJECT(dev),
+                          s->big_endian ? &imx_eth_be_ops : &imx_eth_ops, s,
                           TYPE_IMX_FEC, FSL_IMX25_FEC_SIZE);
     sysbus_init_mmio(sbd, &s->iomem);
     sysbus_init_irq(sbd, &s->irq[0]);
     sysbus_init_irq(sbd, &s->irq[1]);
+    qdev_init_gpio_out_named(dev, s->irq_split, "irq-split",
+                             IMX_ETH_NUM_SPLIT_IRQS);
 
     qemu_init_irq(&s->mii_irq, imx_phy_update_irq, s, 0);
     object_initialize_child(OBJECT(s), "mii", &s->mii, TYPE_LAN9118_PHY);
@@ -1213,6 +1410,8 @@ static void imx_eth_realize(DeviceState *dev, Error **errp)
         return;
     }
     qdev_connect_gpio_out(DEVICE(&s->mii), 0, &s->mii_irq);
+
+    s->ptp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, imx_eth_ptp_wrap, s);
 
     qemu_macaddr_default_if_unset(&s->conf.macaddr);
 
@@ -1228,6 +1427,8 @@ static const Property imx_eth_properties[] = {
     DEFINE_PROP_UINT32("tx-ring-num", IMXFECState, tx_ring_num, 1),
     DEFINE_PROP_UINT32("phy-num", IMXFECState, phy_num, 0),
     DEFINE_PROP_BOOL("phy-connected", IMXFECState, phy_connected, true),
+    DEFINE_PROP_BOOL("big-endian", IMXFECState, big_endian, false),
+    DEFINE_PROP_UINT32("ptp-clock-hz", IMXFECState, ptp_clock_hz, 0),
     DEFINE_PROP_LINK("phy-consumer", IMXFECState, phy_consumer, TYPE_IMX_FEC,
                      IMXFECState *),
 };

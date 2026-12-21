@@ -101,6 +101,9 @@ typedef struct E200SILWave {
     bool started;           /* first sample at start_ns has been applied */
 } E200SILWave;
 
+/* The most NCF inputs of an FCCU a FAULT can name */
+#define E200_SIL_MAX_NCF    128
+
 struct E200SILState {
     SysBusDevice parent_obj;
 
@@ -156,6 +159,9 @@ struct E200SILState {
     bool reset_pending;     /* a RESET of the harness is under way */
     int64_t reset_seq;
     uint32_t reset_generation;  /* resets of the machine so far */
+
+    /* FCCU NCF inputs a FAULT holds asserted (fccu:ncf:N) */
+    uint64_t ncf_held[E200_SIL_MAX_NCF / 64];
 
     /* Set while a harness is connected: its session cannot be migrated */
     Error *migration_blocker;

@@ -39,6 +39,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/cutils.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
 #include "qemu/uuid.h"
@@ -56,6 +57,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-properties-system.h"
+#include "hw/core/qdev.h"
 #include "hw/gpio/mpc57xx_siul2.h"
 #include "hw/misc/e200_sil.h"
 #include "migration/blocker.h"
@@ -71,6 +73,7 @@ typedef enum {
     SIG_BUTTON,
     SIG_POT,
     SIG_LED,
+    SIG_NCF,        /* an FCCU NCF input, to FAULT only; index is n */
 } SigKind;
 
 typedef struct Signal {
@@ -304,6 +307,31 @@ static int64_t sil_io_uv(E200SILState *s)
 }
 
 /* The signal an id names: "J1-2", "net:LED_RED", "pad:PC11", ... */
+/*
+ * The FCCU of the machine, if it has one. The SIL bridge serves more than
+ * one SoC, so it finds the FCCU by its type name and drives its "ncf"
+ * GPIO inputs, and reads its "num-ncf" property, without its header.
+ */
+static Object *sil_fccu(void)
+{
+    return object_resolve_path_type("", "mpc5744p-fccu", NULL);
+}
+
+static void sil_set_ncf(E200SILState *s, unsigned n, bool level)
+{
+    Object *fccu = sil_fccu();
+
+    if (n >= E200_SIL_MAX_NCF || !fccu) {
+        return;
+    }
+    if (level) {
+        s->ncf_held[n / 64] |= 1ull << (n % 64);
+    } else {
+        s->ncf_held[n / 64] &= ~(1ull << (n % 64));
+    }
+    qemu_set_irq(qdev_get_gpio_in_named(DEVICE(fccu), "ncf", n), level);
+}
+
 static bool sil_signal(E200SILState *s, const char *id, Signal *sig)
 {
     E200BoardState *b = s->board;
@@ -341,6 +369,17 @@ static bool sil_signal(E200SILState *s, const char *id, Signal *sig)
             }
         }
         return false;
+    }
+    if (g_str_has_prefix(id, "fccu:ncf:")) {
+        Object *fccu = sil_fccu();
+        uint64_t n;
+
+        if (!fccu || qemu_strtou64(id + 9, NULL, 10, &n) < 0 ||
+            n >= object_property_get_uint(fccu, "num-ncf", NULL)) {
+            return false;
+        }
+        *sig = (Signal) { SIG_NCF, n, -1 };
+        return true;
     }
     if (g_str_has_prefix(id, "led:")) {
         for (i = 0; i < d->num_leds; i++) {
@@ -743,8 +782,9 @@ static bool sil_when(E200SILState *s, const QDict *req, int64_t seq,
     return true;
 }
 
-static bool sil_find(E200SILState *s, const QDict *req, int64_t seq,
-                     Signal *sig)
+/* Finds any signal, an FCCU NCF input included */
+static bool sil_find_any(E200SILState *s, const QDict *req, int64_t seq,
+                         Signal *sig)
 {
     const char *id = qdict_get_try_str(req, "id");
 
@@ -755,6 +795,21 @@ static bool sil_find(E200SILState *s, const QDict *req, int64_t seq,
     if (!sil_signal(s, id, sig)) {
         sil_error(s, seq, "unknown_signal", "no signal \"%s\" on %s Rev. %s",
                   id, s->board->desc->board, s->board->desc->rev);
+        return false;
+    }
+    return true;
+}
+
+/* Finds a signal of the board: a pin, net, pad, part or LED */
+static bool sil_find(E200SILState *s, const QDict *req, int64_t seq,
+                     Signal *sig)
+{
+    if (!sil_find_any(s, req, seq, sig)) {
+        return false;
+    }
+    if (sig->kind == SIG_NCF) {
+        sil_error(s, seq, "bad_request", "an FCCU NCF input takes FAULT "
+                  "only");
         return false;
     }
     return true;
@@ -889,9 +944,20 @@ static bool sil_parse_fault(E200SILState *s, const QDict *req, int64_t seq,
     const char *name;
 
     *oor = false;
-    if (!sil_find(s, req, seq, sig) ||
+    if (!sil_find_any(s, req, seq, sig) ||
         !sil_opt_str(s, req, seq, "fault", &name)) {
         return false;
+    }
+    if (sig->kind == SIG_NCF) {
+        /* The fault line of a module is asserted (held) or let go */
+        if (!name || (strcmp(name, "stuck_high") && strcmp(name, "none"))) {
+            sil_error(s, seq, "bad_value", "an FCCU NCF input takes "
+                      "stuck_high (asserted) or none");
+            return false;
+        }
+        *f = strcmp(name, "none") ? E200_BOARD_FAULT_STUCK_HIGH :
+             E200_BOARD_FAULT_NONE;
+        return true;
     }
     if (sig->kind == SIG_LED || sig->kind == SIG_BUTTON ||
         sig->kind == SIG_POT) {
@@ -943,6 +1009,8 @@ static void sil_do_fault(E200SILState *s, const QDict *req, int64_t seq,
         };
 
         e200_board_drive(s->board, sig.net, &drv);
+    } else if (sig.kind == SIG_NCF) {
+        sil_set_ncf(s, sig.index, f != E200_BOARD_FAULT_NONE);
     } else {
         e200_board_set_fault(s->board, sig.net, f);
     }
@@ -1276,6 +1344,11 @@ static void sil_release_plant(E200SILState *s)
     int i;
 
     sil_drop_schedule(s);
+    for (i = 0; i < E200_SIL_MAX_NCF; i++) {
+        if (s->ncf_held[i / 64] & (1ull << (i % 64))) {
+            sil_set_ncf(s, i, false);
+        }
+    }
     for (i = 0; i < d->num_nets; i++) {
         if (s->board->ext[i].kind != E200_BOARD_DRIVE_NONE) {
             e200_board_drive(s->board, i, &none);
@@ -2184,6 +2257,31 @@ static bool sil_pre_save(void *opaque, Error **errp)
     return true;
 }
 
+static bool sil_ncf_needed(void *opaque)
+{
+    E200SILState *s = opaque;
+
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(s->ncf_held); i++) {
+        if (s->ncf_held[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const VMStateDescription sil_vmstate_ncf = {
+    .name = TYPE_E200_SIL "/ncf",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = sil_ncf_needed,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT64_ARRAY(ncf_held, E200SILState, E200_SIL_MAX_NCF / 64),
+        VMSTATE_END_OF_LIST()
+    },
+};
+
 static const VMStateDescription sil_vmstate = {
     .name = TYPE_E200_SIL,
     .version_id = 1,
@@ -2197,6 +2295,10 @@ static const VMStateDescription sil_vmstate = {
         VMSTATE_VARRAY_UINT32(leds, E200SILState, num_leds, 0,
                               vmstate_info_bool, bool),
         VMSTATE_END_OF_LIST()
+    },
+    .subsections = (const VMStateDescription * const []) {
+        &sil_vmstate_ncf,
+        NULL
     },
 };
 

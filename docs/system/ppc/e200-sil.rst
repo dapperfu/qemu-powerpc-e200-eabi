@@ -51,7 +51,7 @@ Starting it
 
 The interface is on the chardev that the ``sil`` machine property names::
 
-  qemu-system-ppc -M devkit-mpc5744p,sil=sil,sil-strict=on \
+  qemu-system-e200 -M devkit-mpc5744p,sil=sil,sil-strict=on \
       -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off \
       -icount shift=4,sleep=off -display none -kernel firmware.elf
 
@@ -149,6 +149,13 @@ Signals
 ``led:D7-red``
   An LED, to SAMPLE and OBSERVE.
 
+``fccu:ncf:3``
+  A non-critical fault input of the MCU's FCCU, by number (``NCF[3]``),
+  to FAULT only, on a machine whose SoC has an FCCU (the MPC5744P). It
+  stands for the fault line of an on-chip module, so that a harness can
+  inject a fault the chip itself would detect (a lockstep mismatch, a
+  memory error, a clock monitor event) without making the module fail.
+
 Messages of the harness
 -----------------------
 
@@ -195,6 +202,16 @@ takes no room in that queue.
   outside), ``contention`` (an outside driver fighting the level the net
   has), ``analog_out_of_range`` with ``mv`` (a voltage beyond the
   supply), ``none``. ACK.
+
+  On an FCCU input (``fccu:ncf:N``) ``stuck_high`` asserts the fault line
+  and holds it, ``none`` lets it go; any other fault is ERROR
+  ``bad_value``. The FCCU sees what the module would show it: the NCF
+  status bit sets, and the reaction configured for that NCF follows
+  (alarm, fault, EOUT, reset). Letting the line go does not clear the
+  status; the firmware does that as on the chip. A held input stays
+  asserted over a reset that does not come from the harness, and RESET
+  and the end of a session let it go as they let go of the plant's
+  faults.
 
 ``CONTINUE``
   Lockstep: ``ref`` is the ``seq`` of the last SYNC; the machine runs to
@@ -428,13 +445,13 @@ want frames on the physical network (best for real-time / HIL
 observation); ``vcanN`` stays on the host. Host ``ip link`` create and
 up are outside QEMU but are documented with the machine::
 
-  qemu-system-ppc -M devkit-mpc5744p,canbus0=can0 -kernel firmware.elf
-  qemu-system-ppc -M devkit-mpc5744p,canbus0=vcan0 -kernel firmware.elf
+  qemu-system-e200 -M devkit-mpc5744p,canbus0=can0 -kernel firmware.elf
+  qemu-system-e200 -M devkit-mpc5744p,canbus0=vcan0 -kernel firmware.elf
 
 The long form keeps explicit ``-object`` endpoints. ``can-host-candump``
 writes every frame on the bus to a file in the ``candump -l`` format::
 
-  qemu-system-ppc -M devkit-mpc5744p,canbus0=canbus0 \
+  qemu-system-e200 -M devkit-mpc5744p,canbus0=canbus0 \
       -object can-bus,id=canbus0 \
       -object can-host-socketcan,id=canhost0,if=vcan0,canbus=canbus0 \
       -object can-host-candump,id=canlog0,file=vcan0.log,if=vcan0,canbus=canbus0 \

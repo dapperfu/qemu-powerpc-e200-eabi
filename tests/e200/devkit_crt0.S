@@ -284,6 +284,29 @@ _start:
     SLOT    18
     SLOT    19
 
+    /*
+     * INTC hardware vector mode (BCR[HVEN0] = 1): the core branches to
+     * IVPR | vector << 2 (MPC5744PRM 15.8.5.5), here for PIT_0 channel 0
+     * (vector 226) only, which devkit_irq.c uses. The INTC acknowledged
+     * the request as the core took it, so the external input path below
+     * works unchanged: its INTC_IACKR0 read only returns the vector.
+     * __hw_vector_entries counts the entries that came this way.
+     */
+    .org    226 * 4
+    B       hw_vector_entry
+
+hw_vector_entry:
+    STWU    %r1, -FRAME(%r1)
+    STW     %r3, F_R(3)(%r1)
+    STW     %r4, F_R(4)(%r1)
+    LOAD_ADDR %r3, __hw_vector_entries
+    LWZ     %r4, 0(%r3)
+    ADDI    %r4, %r4, 1
+    STW     %r4, 0(%r3)
+    LWZ     %r4, F_R(4)(%r1)
+    LI      %r3, SLOT_EXTERNAL
+    B       exc_common
+
 exc_common:
     STW     %r0, F_R0(%r1)
     .irp n, 4, 5, 6, 7, 8, 9, 10, 11, 12
@@ -366,6 +389,12 @@ __exc_handlers:
     .space  4 * NUM_SLOTS
 
     /* VTBA is bits 0:19 of INTC_IACKR0 (21.5.3): 4 KB aligned */
+    .section .bss, "aw", @nobits
+    .balign 4
+    .globl __hw_vector_entries
+__hw_vector_entries:
+    .space 4
+
     .section .bss.intc, "aw", @nobits
     .globl __intc_vectors
     .balign 4096

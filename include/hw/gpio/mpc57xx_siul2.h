@@ -104,6 +104,10 @@ OBJECT_DECLARE_TYPE(MPC57xxSIUL2State, MPC57xxSIUL2Class, MPC57XX_SIUL2)
 
 #define MPC57XX_SIUL2_MODULE_HIZ    2       /* module output driver off */
 
+/*
+ * Distinct module output signals in one chip's pin table: 121 on the
+ * MPC5744P, 305 on the MPC5748G.
+ */
 #define MPC57XX_SIUL2_MAX_MODULE_OUT    512
 
 /* One pad of the chip, from the manual's pin table */

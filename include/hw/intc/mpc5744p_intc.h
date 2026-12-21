@@ -38,4 +38,7 @@ struct MPC5744PINTCState {
     uint32_t lifo_depth;
 };
 
+/* The CPU's ext_vector_cb: hardware vector mode acknowledge */
+int mpc5744p_intc_hw_vector(void *opaque);
+
 #endif

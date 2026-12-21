@@ -33,7 +33,7 @@ This is the biggest help you can give.
 
 If you have firmware for an MPC5744P, run it:
 
-    qemu-system-ppc -M devkit-mpc5744p -display none -serial stdio \
+    qemu-system-e200 -M devkit-mpc5744p -display none -serial stdio \
         -kernel your-image.elf
 
 Images from any compiler are wanted, and the ones the fork has never

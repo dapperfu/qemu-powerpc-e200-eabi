@@ -117,23 +117,26 @@ Build
 Development build (TCG debug checks on):
 
     mkdir build-e200 && cd build-e200
-    ../configure --target-list=ppc-softmmu --enable-debug-tcg
+    ../configure --target-list=e200-softmmu,ppc-softmmu --enable-debug-tcg
     make -j$(nproc)
 
 Release build, for test runs and benchmarks:
 
     mkdir build-e200-release && cd build-e200-release
-    ../configure --target-list=ppc-softmmu --disable-debug-tcg
+    ../configure --target-list=e200-softmmu,ppc-softmmu --disable-debug-tcg
     make -j$(nproc)
 
-The stock ppc tests must keep passing on this branch (plan, T7):
+The e200 boards are in qemu-system-e200, built from the ppc target;
+qemu-system-ppc keeps the stock ppc boards. The e200 tests, and the
+stock ppc tests, which must keep passing on this branch (plan, T7):
 
+    make check-qtest-e200
     make check-qtest-ppc
     make check-functional-ppc
 
 Run a firmware image:
 
-    ./qemu-system-ppc -M devkit-mpc5744p \
+    ./qemu-system-e200 -M devkit-mpc5744p \
         -display none -monitor none \
         -serial stdio \
         -kernel firmware.elf
@@ -157,11 +160,11 @@ Debian package
     make deb
 
 run in the source tree configures and builds in build-deb and writes
-powerpc-vle-qemu.deb. The package installs qemu-system-ppc and its
+powerpc-vle-qemu.deb. The package installs qemu-system-e200 and its
 firmware to /opt/e200-toolchain, the prefix that holds everything for
 the e200 and that the powerpc-vle-llvm toolchain of the LLVM fork
 installs to as well. The emulator is
-/opt/e200-toolchain/bin/qemu-system-ppc. The settings are at the top of
+/opt/e200-toolchain/bin/qemu-system-e200. The settings are at the top of
 scripts/deb.mak; "make deb-clean" removes the package and its staging
 tree and keeps the build.
 

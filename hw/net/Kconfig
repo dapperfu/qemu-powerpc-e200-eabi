@@ -166,3 +166,16 @@ config CAN_FLEXCAN
 config MPC5744P_FLEXCAN
     bool
     select CAN_BUS
+
+config FLEXRAY_BUS
+    bool
+
+config MPC5744P_FLEXRAY
+    bool
+    select FLEXRAY_BUS
+
+config MPC5744P_SRX
+    bool
+
+config MPC5744P_ZIPWIRE
+    bool

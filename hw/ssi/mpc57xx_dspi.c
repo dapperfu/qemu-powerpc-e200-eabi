@@ -26,6 +26,8 @@
  * does not turn on its input buffers). So the firmware's pin multiplexing
  * decides whether a frame goes anywhere, and anything on the board's nets
  * (a lab SPI device, a fault the harness injects) is what SIN samples.
+ * Without a siul2 link (a chip whose pads are not modelled), every
+ * signal counts as routed and SIN is the selected peripheral's answer.
  *
  * The SSI bus "dspiN" carries QEMU's SSI peripherals (a cs property of n
  * for PCSn). They are transaction devices: at PCS assertion, a peripheral
@@ -45,8 +47,8 @@
  * SCK period after the classic sample point, as if the slave's output
  * delay covered MCR[SMPL_PT], since pads and traces have no delay here;
  * a continuous (CONT) frame starts after the PCS to SCK delay as the first
- * one does; the TFFF and RFDF flags follow the FIFO levels, the DMA
- * acknowledgement that would clear them not being modelled (no eDMA).
+ * one does; the TFFF and RFDF flags, and their DMA requests, follow the
+ * FIFO levels: the eDMA fills PUSHR or drains POPR until they change.
  *
  * Not modelled, and reported with LOG_UNIMP: slave mode (MCR[MSTR] = 0),
  * the continuous SCK (MCR[CONT_SCKE]), debug mode (MCR[FRZ]) and the
@@ -283,8 +285,9 @@ static bool dspi_routed(MPC57xxDSPIState *s, const char *signal)
     MPC57xxPadInfo info;
     unsigned pad;
 
+    /* No pad model: the machine wires the signals straight to the bus */
     if (!s->siul2) {
-        return false;
+        return true;
     }
     c = MPC57XX_SIUL2_GET_CLASS(s->siul2);
     for (pad = 0; pad < c->num_pads; pad++) {
@@ -343,7 +346,7 @@ static bool dspi_sin(MPC57xxDSPIState *s, unsigned k, unsigned n,
     int pad;
 
     if (!s->siul2) {
-        return 0;
+        return s->ssi_active ? dspi_bit(s->ssi_resp, n, k, lsbfe) : 0;
     }
     pad = mpc57xx_siul2_input_pad(s->siul2, s->module, "SIN");
     if (pad < 0) {

@@ -253,6 +253,30 @@ static void test_interrupt_then_reset(void)
     qtest_quit(qts);
 }
 
+/* The time-out interrupt reaches the core through INTC vector 32 */
+static void test_interrupt_to_intc(void)
+{
+    QTestState *qts = swt_start("none");
+
+    qtest_irq_intercept_out_named(qts, "/machine/soc/intc_0", "sysbus-irq");
+    qtest_writew(qts, 0xFC040060 + 2 * 32, 0x8000 | 15);   /* INTC_PSR32 */
+    qtest_writel(qts, 0xFC040010, 0);                      /* INTC_CPR0 */
+    swt_unlock(qts);
+    qtest_writel(qts, SWT_CR, CR_DISABLED);
+    qtest_writel(qts, SWT_TO, 0x1000);
+    qtest_writel(qts, SWT_CR, CR_DISABLED | CR_ITR | CR_WEN);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    step_ticks(qts, 0x1010);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readl(qts, 0xFC040020), ==, 32 << 2);
+    qtest_writel(qts, SWT_IR, 1);
+    qtest_writel(qts, 0xFC040030, 0);                      /* INTC_EOIR0 */
+    g_assert_false(qtest_get_irq(qts, 0));
+    assert_no_watchdog_event(qts);
+    qtest_quit(qts);
+}
+
 /* Window mode: service only while the counter is below SWT_WN */
 static void test_window(void)
 {
@@ -334,6 +358,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-swt/keyed-service", test_keyed_service);
     qtest_add_func("/mpc5744p-swt/interrupt-then-reset",
                    test_interrupt_then_reset);
+    qtest_add_func("/mpc5744p-swt/interrupt-to-intc", test_interrupt_to_intc);
     qtest_add_func("/mpc5744p-swt/window", test_window);
     qtest_add_func("/mpc5744p-swt/invalid-access-resets",
                    test_invalid_access_resets);
