@@ -10,6 +10,7 @@ on:
   push:
     branches:
       - e200-vle-mpc5744p
+      - e200-vle-v3
       - 'eabivle/**'
   workflow_dispatch:
 
@@ -63,21 +64,21 @@ jobs:
           path: powerpc-vle-qemu.deb
           if-no-files-found: error
 
-      # Publish the main branch builds as GitHub releases so the .deb can be
+      # Publish the e200-vle-mpc5744p and e200-vle-v3 builds as GitHub releases so the .deb can be
       # downloaded without compiling. Only the two newest are kept.
       - name: Publish the package as a release
-        if: github.ref == 'refs/heads/e200-vle-mpc5744p'
+        if: github.ref == 'refs/heads/e200-vle-mpc5744p' || github.ref == 'refs/heads/e200-vle-v3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="deb-${GITHUB_RUN_NUMBER}"
           gh release create "$tag" powerpc-vle-qemu.deb \
             --target "$GITHUB_SHA" \
-            --title "powerpc-vle-qemu .deb (build ${GITHUB_RUN_NUMBER})" \
+            --title "powerpc-vle-qemu .deb (${GITHUB_REF_NAME}, build ${GITHUB_RUN_NUMBER})" \
             --notes "Automated build of ${GITHUB_SHA::12}. Install with \`sudo apt install ./powerpc-vle-qemu.deb\`; the emulator is /opt/e200-toolchain/bin/qemu-system-e200."
 
       - name: Keep only the two newest package releases
-        if: github.ref == 'refs/heads/e200-vle-mpc5744p'
+        if: github.ref == 'refs/heads/e200-vle-mpc5744p' || github.ref == 'refs/heads/e200-vle-v3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
