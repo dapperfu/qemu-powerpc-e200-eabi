@@ -153,6 +153,83 @@ config MAC_NEWWORLD
     select UNIN_PCI
     select FW_CFG_PPC
 
+config E200_TEST
+    bool
+    default y
+    depends on E200
+    select SERIAL_MM
+    select E200_TESTDEV
+
+config MPC5744P_SOC
+    bool
+    select MPC5744P_LINFLEXD
+    select MPC5744P_SWT
+    select MPC5744P_CRC
+    select MPC5744P_FCCU
+    select MPC5744P_MEMU
+    select MPC5744P_EIM
+    select MPC5744P_STCU2
+    select MPC5744P_SMPU
+    select MPC5744P_XBIC
+    select MPC5744P_SSCM
+    select MPC5744P_INTC
+    select MPC5744P_PIT
+    select MPC5744P_STM
+    select MPC5744P_FLEXCAN
+    select MPC5744P_ADC
+    select MPC5744P_EDMA
+    select MPC5744P_FLEXPWM
+    select MPC5744P_CGM
+    select MPC5744P_ETIMER
+    select MPC5744P_CTU
+    select MPC5744P_SGEN
+    select SPLIT_IRQ
+    select IMX_FEC
+    select MPC5744P_FLEXRAY
+    select MPC5744P_SRX
+    select MPC5744P_ZIPWIRE
+    select MPC5744P_MC_ME
+    select MPC5744P_RGM
+    select MPC5744P_PCU
+    select MPC5744P_CMU
+    select MPC5744P_WKPU
+    select MPC57XX_SIUL2
+    select MPC57XX_DSPI
+    select E200_TESTDEV
+    select UNIMP
+
+config DEVKIT_MPC5744P
+    bool
+    default y
+    depends on E200
+    select MPC5744P_SOC
+    select LED
+    select E200_SIL
+    select E200_BOARD
+    select E200_LAB
+    imply SSI_M25P80
+
+config MPC5748G_SOC
+    bool
+    select MPC5744P_LINFLEXD
+    select MPC5744P_PIT
+    select MPC5744P_FLEXCAN
+    select MPC5748G_INTC
+    select MPC5748G_MC_ME
+    select MPC5748G_SEMA42
+    select MPC57XX_SIUL2
+    select OR_IRQ
+    select E200_TESTDEV
+    select UNIMP
+
+config DEVKIT_MPC5748G
+    bool
+    default y
+    depends on E200
+    select MPC5748G_SOC
+    select E200_SIL
+    select E200_BOARD
+
 config E500
     bool
     imply AT24C

@@ -142,6 +142,16 @@ OBJECT_DECLARE_SIMPLE_TYPE(IMXFECState, IMX_FEC)
 #define ENET_ECR_STOPEN        (1 << 7)
 #define ENET_ECR_DSBWP         (1 << 8)
 
+/* ENET_ATCR */
+#define ENET_ATCR_EN           (1 << 0)
+#define ENET_ATCR_OFFEN        (1 << 2)
+#define ENET_ATCR_OFFRST       (1 << 3)
+#define ENET_ATCR_PEREN        (1 << 4)
+#define ENET_ATCR_PINPER       (1 << 7)
+#define ENET_ATCR_RESTART      (1 << 9)
+#define ENET_ATCR_CAPTURE      (1 << 11)
+#define ENET_ATCR_SLAVE        (1 << 13)
+
 /* MIBC */
 #define ENET_MIBC_MIB_DIS      (1 << 31)
 #define ENET_MIBC_MIB_IDLE     (1 << 30)
@@ -250,6 +260,15 @@ typedef struct {
 
 #define FSL_IMX25_FEC_SIZE      0x4000
 
+/* "irq-split" outputs, one per MPC57xx ENET interrupt vector */
+enum {
+    IMX_ETH_IRQ_TIMER,
+    IMX_ETH_IRQ_TX,
+    IMX_ETH_IRQ_RX,
+    IMX_ETH_IRQ_ERR,
+    IMX_ETH_NUM_SPLIT_IRQS
+};
+
 struct IMXFECState {
     /*< private >*/
     SysBusDevice parent_obj;
@@ -258,6 +277,7 @@ struct IMXFECState {
     NICState *nic;
     NICConf conf;
     qemu_irq irq[2];
+    qemu_irq irq_split[IMX_ETH_NUM_SPLIT_IRQS];
     MemoryRegion iomem;
 
     uint32_t regs[ENET_MAX];
@@ -273,6 +293,13 @@ struct IMXFECState {
     struct IMXFECState *phy_consumer;
 
     bool is_fec;
+    bool big_endian;
+
+    /* IEEE 1588 timer, counting when ptp_clock_hz is not 0 */
+    uint32_t ptp_clock_hz;
+    uint32_t ptp_base_val;
+    int64_t ptp_base_ns;
+    QEMUTimer *ptp_timer;
 
     /* Buffer used to assemble a Tx frame */
     uint8_t frame[ENET_MAX_FRAME_SIZE];

@@ -126,3 +126,9 @@ config LOONGARCH_EXTIOI
 
 config LOONGARCH_DINTC
     bool
+
+config MPC5744P_INTC
+    bool
+
+config MPC5748G_INTC
+    bool

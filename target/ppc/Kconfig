@@ -4,3 +4,7 @@ config PPC
 config PPC64
     bool
     select PPC
+
+config E200
+    bool
+    select PPC

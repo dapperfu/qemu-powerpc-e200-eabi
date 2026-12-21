@@ -226,6 +226,19 @@ void ppc_cpu_do_unaligned_access(CPUState *cs, vaddr vaddr,
     cpu_restore_state(cs, retaddr);
     insn = ppc_ldl_code(env, env->nip);
 
+    if (env->flags & POWERPC_FLAG_E200) {
+        /*
+         * e200 (fork only): DEAR gets the address and ESR[ST] marks a
+         * store, whatever the memory model (e200z4RM Table 5-18,
+         * MPC5744PRM 15.8.5.6)
+         */
+        env->spr[SPR_BOOKE_DEAR] = vaddr;
+        env->spr[SPR_BOOKE_ESR] = access_type == MMU_DATA_STORE ? ESR_ST : 0;
+        cs->exception_index = POWERPC_EXCP_ALIGN;
+        env->error_code = insn & 0x03FF0000;
+        cpu_loop_exit(cs);
+    }
+
     switch (env->mmu_model) {
     case POWERPC_MMU_SOFT_4xx:
         env->spr[SPR_40x_DEAR] = vaddr;
@@ -512,8 +525,12 @@ static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 #else
     nip = (uint32_t)nip;
 #endif
-    /* XXX: beware: this is false if VLE is supported */
-    env->nip = nip & ~((target_ulong)0x00000003);
+    /* VLE instructions are halfword aligned (e200 fork) */
+    if (env->insns_flags2 & PPC2_VLE_ONLY) {
+        env->nip = nip & ~((target_ulong)0x00000001);
+    } else {
+        env->nip = nip & ~((target_ulong)0x00000003);
+    }
     hreg_store_msr(env, msr, 1);
     trace_ppc_excp_rfi(env->nip, env->msr);
     /*
@@ -526,6 +543,30 @@ static void do_rfi(CPUPPCState *env, target_ulong nip, target_ulong msr)
 
     /* Context synchronizing: check if TCG TLB needs flush */
     check_tlb_flush(env, false);
+}
+
+/*
+ * e200 fork: CR and XER as whole words, for the VLE e_lmvsprw and
+ * e_stmvsprw instructions (translate/vle-impl.c.inc).
+ */
+target_ulong HELPER(vle_get_cr)(CPUPPCState *env)
+{
+    return ppc_get_cr(env);
+}
+
+void HELPER(vle_set_cr)(CPUPPCState *env, target_ulong val)
+{
+    ppc_set_cr(env, val);
+}
+
+target_ulong HELPER(vle_get_xer)(CPUPPCState *env)
+{
+    return cpu_read_xer(env);
+}
+
+void HELPER(vle_set_xer)(CPUPPCState *env, target_ulong val)
+{
+    cpu_write_xer(env, val);
 }
 
 void HELPER(RFI)(CPUPPCState *env)

@@ -35,6 +35,11 @@
 #include "qemu/atomic128.h"
 #include "spr_common.h"
 #include "power8-pmu.h"
+#if !defined(CONFIG_USER_ONLY)
+#include "accel/tcg/probe.h"
+#include "exec/cputlb.h"
+#include "exec/tlb-flags.h"
+#endif
 
 #include "qemu/qemu-print.h"
 #include "qapi/error.h"
@@ -172,6 +177,7 @@ struct DisasContext {
     uint32_t opcode;
     /* Routine used to access memory */
     bool pr, hv, dr, le_mode;
+    bool vle;          /* VLE instruction encoding (e200 fork) */
     bool lazy_tlb_flush;
     bool need_access_type;
     int mem_idx;
@@ -1206,6 +1212,20 @@ void spr_write_e500_l1csr1(DisasContext *ctx, int sprn, int gprn)
     TCGv t0 = tcg_temp_new();
 
     tcg_gen_andi_tl(t0, cpu_gpr[gprn], L1CSR1_ICE | L1CSR1_CPE);
+    gen_store_spr(sprn, t0);
+}
+
+/*
+ * e200 (fork only): keep every L1CSR1 bit but the invalidate and lock
+ * flash clear commands, which complete at once (e200z4RM Table 9-2).
+ * Startup code polls ICINV until it reads 0.
+ */
+void spr_write_e200_l1csr1(DisasContext *ctx, int sprn, int gprn)
+{
+    TCGv t0 = tcg_temp_new();
+
+    tcg_gen_andi_tl(t0, cpu_gpr[gprn],
+                    ~(target_ulong)(L1CSR1_E200_ICINV | L1CSR1_E200_ICLFC));
     gen_store_spr(sprn, t0);
 }
 
@@ -2663,10 +2683,10 @@ static void gen_goto_tb(DisasContext *ctx, unsigned tb_slot_idx,
     if (use_goto_tb(ctx, dest)) {
         pmu_count_insns(ctx);
         tcg_gen_goto_tb(tb_slot_idx);
-        tcg_gen_movi_tl(cpu_nip, dest & ~3);
+        tcg_gen_movi_tl(cpu_nip, dest & (ctx->vle ? ~1 : ~3));
         tcg_gen_exit_tb(ctx->base.tb, tb_slot_idx);
     } else {
-        tcg_gen_movi_tl(cpu_nip, dest & ~3);
+        tcg_gen_movi_tl(cpu_nip, dest & (ctx->vle ? ~1 : ~3));
         gen_lookup_and_goto_ptr(ctx);
     }
 }
@@ -4992,6 +5012,7 @@ static bool decode_legacy(PowerPCCPU *cpu, DisasContext *ctx, uint32_t insn)
     return true;
 }
 
+
 static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
 {
     DisasContext *ctx = container_of(dcbase, DisasContext, base);
@@ -5021,6 +5042,26 @@ static void ppc_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
 
     ctx->fpu_enabled = (hflags >> HFLAGS_FP) & 1;
     ctx->spe_enabled = (hflags >> HFLAGS_SPE) & 1;
+    ctx->vle = (hflags >> HFLAGS_VLE) & 1;
+#if !defined(CONFIG_USER_ONLY)
+    /*
+     * e200 fork: per-page VLE on Book E MMU cores (MAS2[VLE]). VLE-only
+     * cores already set HFLAGS_VLE. Probe the fetch page once per TB;
+     * TBs end at page boundaries so a mode change cannot straddle a TB.
+     */
+    if (!ctx->vle && (env->insns_flags2 & PPC2_VLE) &&
+        !(env->insns_flags2 & PPC2_VLE_ONLY)) {
+        CPUTLBEntryFull *full;
+        void *host;
+        int flags = probe_access_full(env, ctx->base.pc_first, 0,
+                                      MMU_INST_FETCH, ctx->mem_idx,
+                                      true, &host, &full, 0);
+
+        if (!(flags & TLB_INVALID_MASK) && full) {
+            ctx->vle = full->extra.ppc.vle;
+        }
+    }
+#endif
     ctx->altivec_enabled = (hflags >> HFLAGS_VR) & 1;
     ctx->vsx_enabled = (hflags >> HFLAGS_VSX) & 1;
     ctx->tm_enabled = (hflags >> HFLAGS_TM) & 1;
@@ -5908,7 +5949,7 @@ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
               ctx->base.pc_next, ctx->mem_idx, (int)msr_ir);
 
     ctx->cia = pc = ctx->base.pc_next;
-    if (e200_fetch_vle(env, pc)) {
+    if (ctx->vle || e200_fetch_vle(env, pc)) {
         uint16_t first = translator_lduw_end(env, dcbase, pc, mo_endian);
         bool vle_ok;
 

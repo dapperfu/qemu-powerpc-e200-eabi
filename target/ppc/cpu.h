@@ -853,6 +853,12 @@ enum {
     POWERPC_FLAG_VLE_ONLY  = 0x04000000,
     /* Classic instruction set plus MAS2[VLE] page selection. */
     POWERPC_FLAG_VLE       = 0x10000000,
+    /*
+     * Use e200z4-specific behavior (e200 fork only): misaligned lmw/stmw
+     * and every dcbz raise an alignment interrupt, which sets DEAR and
+     * ESR[ST] (e200z4RM 5.7.6, MPC5744PRM 15.8.5.6)
+     */
+    POWERPC_FLAG_E200      = 0x08000000,
 };
 
 /*
@@ -870,6 +876,7 @@ enum {
     HFLAGS_DR = 4,   /* MSR_DR */
     HFLAGS_HR = 5,   /* computed from SPR_LPCR[HR] */
     HFLAGS_SPE = 6,  /* from MSR_SPE if cpu has SPE; avoid overlap w/ MSR_VR */
+    HFLAGS_VLE = 7,  /* the cpu executes VLE code only (e200 fork) */
     HFLAGS_TM = 8,   /* computed from MSR_TM */
     HFLAGS_BE = 9,   /* MSR_BE -- from elsewhere on embedded ppc */
     HFLAGS_SE = 10,  /* MSR_SE -- from elsewhere on embedded ppc */
@@ -1150,6 +1157,11 @@ FIELD(FPSCR, FI, FPSCR_FI, 1)
 /* TLBnCFG encoding */
 #define TLBnCFG_N_ENTRY         0x00000fff      /* number of entries */
 #define TLBnCFG_HES             0x00002000      /* HW select supported */
+/*
+ * In MMU architecture version 1.0 the same bit is P2PSA: odd powers of
+ * two page sizes are available too (e200z4RM Table 10-5, e200 fork only).
+ */
+#define TLBnCFG_P2PSA           0x00002000
 #define TLBnCFG_AVAIL           0x00004000      /* variable page size */
 #define TLBnCFG_IPROT           0x00008000      /* IPROT supported */
 #define TLBnCFG_GTWE            0x00010000      /* Guest can write */
@@ -1341,6 +1353,12 @@ struct CPUArchState {
     int tlb_per_way; /* Speed-up helper: used to avoid divisions at run time */
     int nb_ways;     /* Number of ways in the TLB set */
     int last_way;    /* Last used way used to allocate TLB in a LRU way */
+    /*
+     * e200 fork: MAS2[VLE] of the last successful Book E 2.06 instruction
+     * translation. Copied into CPUTLBEntryFull.extra.ppc.vle on tlb fill
+     * (plans/qemu-mpc5xxx-spc5.md Phase 1).
+     */
+    bool booke_tlb_vle;
     int nb_pids;     /* Number of available PID registers */
     int tlb_type;    /* Type of TLB we're dealing with */
     ppc_tlb_t tlb;   /* TLB is optional. Allocate them only if needed */
@@ -1418,6 +1436,14 @@ struct CPUArchState {
     target_ulong ivpr_mask;
     target_ulong hreset_vector;
     hwaddr mpic_iack;
+    /*
+     * e200 fork: interrupt controller hardware vectoring (MPC5744PRM
+     * 15.8.5.5). When set, called as the core takes an external input
+     * interrupt; returns the vector number the controller acknowledged,
+     * or -1 for an autovectored request (the fixed 0x40 offset).
+     */
+    int (*ext_vector_cb)(void *opaque);
+    void *ext_vector_opaque;
     bool mpic_proxy;  /* true if the external proxy facility mode is enabled */
     bool has_hv_mode; /* set when the processor has an HV mode, thus HV priv */
                       /* instructions and SPRs are diallowed if MSR:HV is 0 */
@@ -2366,6 +2392,38 @@ void ppc_compat_add_property(Object *obj, const char *name,
 #define SPR_604_HID15         (0x3FF)
 #define SPR_E500_SVR          (0x3FF)
 
+/*
+ * e200z4/z7 SPRs that QEMU had no name for (e200 fork only).
+ * Numbers from e200z4RM Table 2-15 and MPC5744PRM Table 7-2.
+ */
+#define SPR_E200_DBCR4        (0x233)
+#define SPR_E200_DBCR5        (0x234)
+#define SPR_E200_IAC5         (0x235)
+#define SPR_E200_IAC6         (0x236)
+#define SPR_E200_IAC7         (0x237)
+#define SPR_E200_IAC8         (0x238)
+#define SPR_E200_DBERC0       (0x239)
+#define SPR_E200_DDAM         (0x240)
+#define SPR_E200_DAC3         (0x250)
+#define SPR_E200_DAC4         (0x251)
+#define SPR_E200_DBCR7        (0x254)
+#define SPR_E200_DBCR8        (0x255)
+#define SPR_E200_DDEAR        (0x258)
+#define SPR_E200_DVC1U        (0x259)
+#define SPR_E200_DVC2U        (0x25A)
+#define SPR_E200_DBCR6        (0x25B)
+#define SPR_E200_EDBRAC0      (0x27E)
+#define SPR_E200_MPU0CFG      (0x2B4)
+#define SPR_E200_DMEMCFG0     (0x2B6)
+#define SPR_E200_L1FINV1      (0x3BF)
+#define SPR_E200_DEVENT       (0x3CF)
+#define SPR_E200_SIR          (0x3E0)
+#define SPR_E200_MPU0CSR0     (0x3F6)
+
+/* e200 L1CSR1 bits that clear themselves (e200z4RM Table 9-2) */
+#define L1CSR1_E200_ICINV     0x00000002
+#define L1CSR1_E200_ICLFC     0x00000100
+
 /* Disable MAS Interrupt Updates for Hypervisor */
 #define EPCR_DMIUH            (1 << 22)
 /* Disable Guest TLB Management Instructions */
@@ -2606,6 +2664,20 @@ enum {
     PPC2_PPE42X        = 0x0000000000100000ULL,
     /* PPE42XM instructions                                                  */
     PPC2_PPE42XM       = 0x0000000000200000ULL,
+    /*
+     * e200 fork only. These record what each e200 core has; the decoders
+     * that use them arrive with their milestones (plans/qemu-mpc5744p.md).
+     */
+    /* VLE category (VLEPEM)                                                 */
+    PPC2_VLE           = 0x0000000000400000ULL,
+    /* No fixed-length Book E encodings: VLE only (MPC5744PRM 2.10.1)       */
+    PPC2_VLE_ONLY      = 0x0000000000800000ULL,
+    /* Embedded floating point version 2 (e200z4RM ch. 6)                   */
+    PPC2_EFPU2         = 0x0000000001000000ULL,
+    /* Signal processing extension version 2 (SPE2PIM)                      */
+    PPC2_SPE2          = 0x0000000002000000ULL,
+    /* Lightweight signal processing (AN4802 Table 4)                       */
+    PPC2_LSP           = 0x0000000004000000ULL,
 
 #define PPC_TCG_INSNS2 (PPC2_BOOKE206 | PPC2_VSX | PPC2_PRCNTL | PPC2_DBRX | \
                         PPC2_ISA205 | PPC2_ISA207 | PPC2_PERM_ISA206 | \
@@ -2614,7 +2686,8 @@ enum {
                         PPC2_FP_CVT_S64 | PPC2_TM | PPC2_PM_ISA206 | \
                         PPC2_ISA300 | PPC2_ISA310 | PPC2_MEM_LWSYNC | \
                         PPC2_BCDA_ISA206 | PPC2_PPE42 | PPC2_PPE42X | \
-                        PPC2_PPE42XM)
+                        PPC2_PPE42XM | PPC2_VLE | PPC2_VLE_ONLY | \
+                        PPC2_EFPU2 | PPC2_SPE2 | PPC2_LSP)
 };
 
 /*****************************************************************************/
@@ -2892,6 +2965,11 @@ static inline ppcmas_tlb_t *booke206_get_tlbm(CPUPPCState *env, const int tlbn,
     int tlb_bits = ctz32(booke206_tlb_size(env, tlbn));
     int i;
 
+    if (!ways || !booke206_tlb_size(env, tlbn)) {
+        /* An absent TLB, such as TLB0 of the e200 cores */
+        return NULL;
+    }
+
     way &= ways - 1;
     ea >>= MAS2_EPN_SHIFT;
     ea &= (1 << (tlb_bits - ways_bits)) - 1;
@@ -2924,6 +3002,12 @@ static inline uint32_t booke206_tlbnps(CPUPPCState *env, const int tlbn)
         int i;
         for (i = min; i <= max; i++) {
             ret |= (1 << (i << 1));
+        }
+        if (tlbncfg & TLBnCFG_P2PSA) {
+            /* MINSIZE/MAXSIZE count in powers of 4 KB; add the odd powers */
+            for (i = min << 1; i < max << 1; i++) {
+                ret |= 1 << i;
+            }
         }
     }
 

@@ -303,3 +303,71 @@ source macio/Kconfig
 
 config QCOM_QDSP6SS_CLK
     bool
+
+config MPC5744P_FCCU
+    bool
+
+config MPC5744P_SMPU
+    bool
+
+config MPC5744P_XBIC
+    bool
+
+config MPC5744P_MEMU
+    bool
+
+config MPC5744P_EIM
+    bool
+    select MPC5744P_MEMU
+
+config MPC5744P_STCU2
+    bool
+
+config MPC5744P_CRC
+    bool
+
+config MPC5744P_SSCM
+    bool
+
+config MPC5744P_CGM
+    bool
+
+config MPC5744P_CTU
+    bool
+
+config MPC5744P_SGEN
+    bool
+
+config MPC5744P_MC_ME
+    bool
+
+config MPC5744P_RGM
+    bool
+
+config MPC5744P_PCU
+    bool
+
+config MPC5744P_CMU
+    bool
+
+config MPC5744P_WKPU
+    bool
+
+config E200_TESTDEV
+    bool
+
+config E200_SIL
+    bool
+
+config E200_BOARD
+    bool
+
+config E200_LAB
+    bool
+    select E200_BOARD
+
+config MPC5748G_MC_ME
+    bool
+
+config MPC5748G_SEMA42
+    bool

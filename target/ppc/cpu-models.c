@@ -244,6 +244,17 @@
                     CPU_POWERPC_MPC5200B_v20, POWERPC_SVR_5200B_v20, G2LE)
     POWERPC_DEF_SVR("mpc5200b_v21", "MPC5200B v2.1",
                     CPU_POWERPC_MPC5200B_v21, POWERPC_SVR_5200B_v21, G2LE)
+    /* e200 family (e200 fork only)                                          */
+    POWERPC_DEF_SVR("e200z4251n3", "PowerPC e200z4251n3 core (MPC5744P)",
+                    CPU_POWERPC_e200z4251n3,  POWERPC_SVR_E200,  e200z4251n3)
+    POWERPC_DEF_SVR("e200z4204n3", "PowerPC e200z4204n3 core (MPC5748G)",
+                    CPU_POWERPC_e200z4204n3,  POWERPC_SVR_E200,  e200z4204n3)
+    POWERPC_DEF_SVR("e200z446n3", "PowerPC e200z446n3 core",
+                    CPU_POWERPC_e200z446n3,   POWERPC_SVR_E200,  e200z446n3)
+    POWERPC_DEF_SVR("e200z210n3", "PowerPC e200z210n3 core (MPC5748G)",
+                    CPU_POWERPC_e200z210n3,   POWERPC_SVR_E200,  e200z210n3)
+    POWERPC_DEF_SVR("e200z760n3", "PowerPC e200z760n3 core (MPC5674F)",
+                    CPU_POWERPC_e200z760n3,   POWERPC_SVR_E200,  e200z760n3)
     /* e300 family                                                           */
     POWERPC_DEF("e300c1",        CPU_POWERPC_e300c1,                 e300,
                 "PowerPC e300c1 core")
@@ -327,15 +338,11 @@
     POWERPC_DEF("e200z1", CPU_POWERPC_e200z1, e200_classic, "e200z1")
     POWERPC_DEF("e200z3", CPU_POWERPC_e200z3, e200_spe, "e200z3")
     POWERPC_DEF("e200z4d", CPU_POWERPC_e200z4d, e200_spe, "e200z4d")
-    POWERPC_DEF("e200z446n3", CPU_POWERPC_e200z446n3, e200_spe, "e200z446n3")
     POWERPC_DEF("e200z448n3", CPU_POWERPC_e200z448n3, e200_spe, "e200z448n3")
-    POWERPC_DEF("e200z4251n3", CPU_POWERPC_e200z4251n3, e200_vle_int, "e200z4251n3")
     POWERPC_DEF("e200z425n3", CPU_POWERPC_e200z425n3, e200_vle_int, "e200z425n3")
     POWERPC_DEF("e200z425Bn3", CPU_POWERPC_e200z425Bn3, e200_vle_int, "e200z425Bn3")
     POWERPC_DEF("e200z4256n3", CPU_POWERPC_e200z4256n3, e200_vle_int, "e200z4256n3")
-    POWERPC_DEF("e200z4204n3", CPU_POWERPC_e200z4204n3, e200_vle_int, "e200z4204n3")
     POWERPC_DEF("e200z4201n3", CPU_POWERPC_e200z4201n3, e200_vle_int, "e200z4201n3")
-    POWERPC_DEF("e200z210n3", CPU_POWERPC_e200z210n3, e200_vle_int, "e200z210n3")
     POWERPC_DEF("e200z6", CPU_POWERPC_e200z6, e200_spe, "e200z6")
     POWERPC_DEF("e200z6vle", CPU_POWERPC_e200z6vle, e200_spe, "e200z6vle")
     POWERPC_DEF("e200z759n3", CPU_POWERPC_e200z759n3, e200_spe, "e200z759n3")
@@ -856,7 +863,7 @@ PowerPCCPUAlias ppc_cpu_aliases[] = {
     { "mpc8272", "g2legp3" },
     { "mpc8275", "g2legp3" },
     { "mpc8280", "g2legp3" },
-    { "e200", "e200z6" },
+    { "e200", "e200z4251n3" },
     { "e300", "e300c3" },
     { "mpc8347", "mpc8347t" },
     { "mpc8347a", "mpc8347at" },

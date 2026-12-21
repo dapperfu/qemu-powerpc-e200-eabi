@@ -26,9 +26,10 @@ quiet-command-run = $(if $(V),,$(if $2,printf "  %-7s %s\n" $2 $3 && ))$1
 quiet-@ = $(if $(V),,@)
 quiet-command = $(quiet-@)$(call quiet-command-run,$1,$2,$3)
 
-UNCHECKED_GOALS := TAGS gtags cscope ctags dist \
+UNCHECKED_GOALS := TAGS gtags cscope ctags dist deb deb-clean \
     help check-help print-% \
-    docker docker-% lcitool-refresh vm-help vm-test vm-build-%
+    docker docker-% lcitool-refresh vm-help vm-test vm-build-% \
+    qemu-sil check-qemu-sil qemu-sil-clippy qemu-sil-clean
 
 all:
 .PHONY: all clean distclean recurse-all dist msi FORCE
@@ -284,6 +285,11 @@ export DESTDIR
 include $(SRC_PATH)/tests/lcitool/Makefile.include
 include $(SRC_PATH)/tests/docker/Makefile.include
 include $(SRC_PATH)/tests/vm/Makefile.include
+include $(SRC_PATH)/scripts/deb.mak
+# Optional external qemu-eabivle-sil client (not in this tree).
+# SIL_SRC must be an absolute path to a checkout of that repo.
+SIL_SRC ?= /projects/qemu-eabivle-sil
+-include $(SIL_SRC)/Makefile.include
 
 print-help-run = printf "  %-30s - %s\\n" "$1" "$2"
 print-help = @$(call print-help-run,$1,$2)
@@ -309,6 +315,7 @@ help:
 	$(call print-help,clean,Remove most generated files but keep the config)
 	$(call print-help,distclean,Remove all generated files)
 	$(call print-help,dist,Build a distributable tarball)
+	$(call print-help,deb,Build a Debian package that installs to /opt/e200-toolchain)
 	@echo  ''
 	@echo  'Linux-user targets:'
 	$(call print-help,update-linux-vdso,Build linux-user vdso images)
@@ -319,6 +326,12 @@ help:
 	$(call print-help,lcitool-help,Help about targets for managing build environment manifests)
 	$(call print-help,docker-help,Help about targets running tests inside containers)
 	$(call print-help,vm-help,Help about targets running tests inside VM)
+	@echo  ''
+	@echo  'e200 SIL client (external SIL_SRC, Cargo; no Meson):'
+	$(call print-help,qemu-sil,Build the qemu-eabivle-sil CLI (release))
+	$(call print-help,check-qemu-sil,Run the qemu-eabivle-sil Cargo tests)
+	$(call print-help,qemu-sil-clippy,Clippy the qemu-eabivle-sil workspace)
+	$(call print-help,qemu-sil-clean,Remove $(SIL_SRC)/target)
 	@echo  ''
 	@echo  'Documentation targets:'
 	$(call print-help,html man,Build documentation in specified format)

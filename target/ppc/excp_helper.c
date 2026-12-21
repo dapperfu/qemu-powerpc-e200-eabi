@@ -1174,8 +1174,24 @@ static void powerpc_excp_booke(PowerPCCPU *cpu, int excp)
             /* IACK the IRQ on delivery */
             env->spr[SPR_BOOKE_EPR] = ldl_phys(cs->as, env->mpic_iack);
         }
+        /*
+         * e200 fork: INTC hardware vector mode. The handler address is
+         * IVPR[0:15] || (IVPR[16:29] | p_voffset[0:13]) || 0b00
+         * (MPC5744PRM 15.8.5.5), p_voffset being the vector number.
+         */
+        if (env->ext_vector_cb) {
+            int vec = env->ext_vector_cb(env->ext_vector_opaque);
+
+            if (vec >= 0) {
+                vector = env->excp_prefix | ((uint32_t)vec << 2);
+            }
+        }
         break;
     case POWERPC_EXCP_ALIGN:     /* Alignment exception                      */
+        /* e200 fork: ESR[VLEMI] when the faulting insn was VLE */
+        if ((env->insns_flags2 & PPC2_VLE_ONLY) || env->booke_tlb_vle) {
+            env->spr[SPR_BOOKE_ESR] |= ESR_VLEMI;
+        }
         break;
     case POWERPC_EXCP_PROGRAM:   /* Program exception                        */
         switch (env->error_code & ~0xF) {
@@ -1211,6 +1227,14 @@ static void powerpc_excp_booke(PowerPCCPU *cpu, int excp)
             cpu_abort(env_cpu(env), "Invalid program exception %d. Aborting\n",
                       env->error_code);
             break;
+        }
+        /*
+         * e200 fork: exceptions caused by a VLE instruction set ESR[VLEMI]
+         * (e200z4RM 2.4.6.1 / Table 2-6; VLEPEM). VLE-only cores always
+         * execute VLE; MMU cores use the softmmu MAS2[VLE] cache.
+         */
+        if ((env->insns_flags2 & PPC2_VLE_ONLY) || env->booke_tlb_vle) {
+            env->spr[SPR_BOOKE_ESR] |= ESR_VLEMI;
         }
         break;
     case POWERPC_EXCP_SYSCALL:   /* System call exception                    */
@@ -1255,6 +1279,9 @@ static void powerpc_excp_booke(PowerPCCPU *cpu, int excp)
         break;
     case POWERPC_EXCP_SPEU:   /* SPE/embedded floating-point unavailable/VPU  */
         env->spr[SPR_BOOKE_ESR] = ESR_SPV;
+        if ((env->insns_flags2 & PPC2_VLE_ONLY) || env->booke_tlb_vle) {
+            env->spr[SPR_BOOKE_ESR] |= ESR_VLEMI;
+        }
         break;
     case POWERPC_EXCP_DOORI:     /* Embedded doorbell interrupt              */
         break;

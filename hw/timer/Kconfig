@@ -78,3 +78,16 @@ config AVR_TIMER16
 
 config HEX_QTIMER
     bool
+
+config MPC5744P_STM
+    bool
+
+config MPC5744P_PIT
+    bool
+    select PTIMER
+
+config MPC5744P_FLEXPWM
+    bool
+
+config MPC5744P_ETIMER
+    bool
