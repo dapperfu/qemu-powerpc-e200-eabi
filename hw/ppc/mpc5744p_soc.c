@@ -857,13 +857,35 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
     }
     sysbus_mmio_map(SYS_BUS_DEVICE(&s->smpu), 0, MPC5744P_SMPU0_BASE);
 
+    if (!memory_region_init_ram(&s->dmem, OBJECT(s), "mpc5744p.dmem",
+                                MPC5744P_DMEM_SIZE, errp)) {
+        return;
+    }
+    memory_region_add_subregion(sysmem, MPC5744P_DMEM_BASE, &s->dmem);
+
+    /*
+     * The core's view: everything through SMPU_0, except the DMEM, which
+     * the core reaches on its own CPU port and not over the crossbar
+     * (MPC5744PRM Rev. 6.1, 2.11.1 DMEMCTL0; 20.1: the SMPU checks system
+     * bus references only). Other masters (eDMA) still reach the DMEM
+     * through the system bus.
+     */
+    memory_region_init(&s->cpu_view, OBJECT(s), "mpc5744p.cpu-view",
+                       UINT64_C(1) << 32);
+    memory_region_add_subregion_overlap(&s->cpu_view, 0,
+        sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->smpu), 1), 0);
+    memory_region_init_alias(&s->dmem_cpu_port, OBJECT(s),
+                             "mpc5744p.dmem-cpu-port", &s->dmem, 0,
+                             MPC5744P_DMEM_SIZE);
+    memory_region_add_subregion_overlap(&s->cpu_view, MPC5744P_DMEM_BASE,
+                                        &s->dmem_cpu_port, 1);
+
     /* Core */
     cpuobj = object_new(s->cpu_type);
     object_property_add_child(OBJECT(s), "cpu", cpuobj);
     object_unref(cpuobj);
-    object_property_set_link(cpuobj, "memory",
-        OBJECT(sysbus_mmio_get_region(SYS_BUS_DEVICE(&s->smpu), 1)),
-        &error_abort);
+    object_property_set_link(cpuobj, "memory", OBJECT(&s->cpu_view),
+                             &error_abort);
     if (!qdev_realize(DEVICE(cpuobj), NULL, errp)) {
         return;
     }
@@ -896,11 +918,6 @@ static void mpc5744p_soc_realize(DeviceState *dev, Error **errp)
         return;
     }
     memory_region_add_subregion(sysmem, MPC5744P_SRAM_BASE, &s->sram);
-    if (!memory_region_init_ram(&s->dmem, OBJECT(s), "mpc5744p.dmem",
-                                MPC5744P_DMEM_SIZE, errp)) {
-        return;
-    }
-    memory_region_add_subregion(sysmem, MPC5744P_DMEM_BASE, &s->dmem);
 
     /*
      * Clocks: IRCOSC and the board's crystal are fixed. MC_CGM, with XOSC

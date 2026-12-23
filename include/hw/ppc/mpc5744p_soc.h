@@ -221,6 +221,8 @@ struct MPC5744PSoCState {
     MemoryRegion cflash_mirror;
     MemoryRegion sram;
     MemoryRegion dmem;
+    MemoryRegion cpu_view;
+    MemoryRegion dmem_cpu_port;
 
     MPC5744PLinFlexDState linflexd[MPC5744P_NUM_LINFLEXD];
     MPC5744PSWTState swt;
