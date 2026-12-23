@@ -83,6 +83,14 @@ static uint32_t efscfh(uint32_t a)
     return r;
 }
 
+static uint32_t efscth(uint32_t a)
+{
+    uint32_t r;
+
+    __asm__ volatile("efscth %0, %1" : "=r"(r) : "r"(a));
+    return r;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -176,6 +184,17 @@ static void test_efscfh(void)
     test_end();
 }
 
+static void test_efscth(void)
+{
+    test_begin("efscth");
+    /* 1.0; 65536.0 saturates; 1e-10 flushes; -Infinity gives -max */
+    CHECK_EQ(efscth(0x3f800000u), 0x00003c00u);
+    CHECK_EQ(efscth(0x47800000u), 0x00007bffu);
+    CHECK_EQ(efscth(0x2edbe6ffu), 0x00000000u);
+    CHECK_EQ(efscth(0xff800000u), 0x0000fbffu);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
@@ -187,5 +206,6 @@ int main(void)
     test_efsnmsub();
     test_efssqrt();
     test_efscfh();
+    test_efscth();
     return failures;
 }

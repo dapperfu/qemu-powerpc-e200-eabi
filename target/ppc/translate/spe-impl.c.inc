@@ -1114,6 +1114,7 @@ GEN_SPEFPUOP_CONV_32_32(efsctuf);
 GEN_SPEFPUOP_CONV_32_32(efsctsf);
 GEN_SPEFPUOP_CONV_32_32(efsctuiz);
 GEN_SPEFPUOP_CONV_32_32(efsctsiz);
+GEN_SPEFPUOP_CONV_32_32(efscth);
 GEN_SPEFPUOP_CONV_32_32(efscfh);
 
 /* efscfh shares the efscfsi slot, with rA = 0b00100 (e200z4RM 6.6.2) */
@@ -1123,6 +1124,16 @@ static inline void gen_efscfsi_fh(DisasContext *ctx)
         gen_efscfh(ctx);
     } else {
         gen_efscfsi(ctx);
+    }
+}
+
+/* efscth shares the efsctsi slot, with rA = 0b00100 (e200z4RM 6.6.2) */
+static inline void gen_efsctsi_th(DisasContext *ctx)
+{
+    if (rA(ctx->opcode) == 4 && (ctx->insns_flags2 & PPC2_EFPU2)) {
+        gen_efscth(ctx);
+    } else {
+        gen_efsctsi(ctx);
     }
 }
 GEN_SPEFPUOP_CONV_32_64(efscfd);
@@ -1147,7 +1158,7 @@ GEN_SPE(efscmpgt, efscmplt, 0x06, 0x0B, 0x00600000, 0x00600000, PPC_SPE_SINGLE);
 GEN_SPE(efscmpeq, efscfd,   0x07, 0x0B, 0x00600000, 0x00180000, PPC_SPE_SINGLE); //
 GEN_SPE(efscfui,  efscfsi_fh, 0x08, 0x0B, 0x00180000, 0x00180000, PPC_SPE_SINGLE);
 GEN_SPE(efscfuf,  efscfsf,  0x09, 0x0B, 0x00180000, 0x00180000, PPC_SPE_SINGLE); //
-GEN_SPE(efsctui,  efsctsi,  0x0A, 0x0B, 0x00180000, 0x00180000, PPC_SPE_SINGLE); //
+GEN_SPE(efsctui,  efsctsi_th, 0x0A, 0x0B, 0x00180000, 0x00180000, PPC_SPE_SINGLE);
 GEN_SPE(efsctuf,  efsctsf,  0x0B, 0x0B, 0x00180000, 0x00180000, PPC_SPE_SINGLE); //
 GEN_SPE(efsctuiz, speundef, 0x0C, 0x0B, 0x00180000, 0xFFFFFFFF, PPC_SPE_SINGLE); //
 GEN_SPE(efsctsiz, speundef, 0x0D, 0x0B, 0x00180000, 0xFFFFFFFF, PPC_SPE_SINGLE); //

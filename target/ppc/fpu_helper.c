@@ -1301,6 +1301,34 @@ uint32_t HELPER(efscfh)(CPUPPCState *env, uint32_t b)
     return sign | ((exp - 15 + 127) << 23) | (frac << 13);
 }
 
+/*
+ * efscth (e200z4RM 6.3): single to binary16 in the low half of rD, in
+ * the current rounding mode. Infinity, NaN and overflow give the largest
+ * binary16 of the sign, a denormal operand or a result below the
+ * smallest normal a zero of the sign.
+ */
+uint32_t HELPER(efscth)(CPUPPCState *env, uint32_t b)
+{
+    uint32_t sign = (b >> 16) & 0x8000;
+    uint16_t r;
+
+    switch (b & 0x7f800000) {
+    case 0x7f800000:
+        return sign | 0x7bff;
+    case 0:
+        return sign;
+    }
+    r = float16_val(float32_to_float16(make_float32(b), true,
+                                       &env->vec_status));
+    switch (r & 0x7c00) {
+    case 0x7c00:
+        return sign | 0x7bff;
+    case 0:
+        return sign;
+    }
+    return r;
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \
