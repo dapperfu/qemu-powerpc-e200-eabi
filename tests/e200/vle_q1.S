@@ -67,6 +67,24 @@ after_illegal:
     e_b     4b
     se_addi %r31, 1
 6:
+    /*
+     * e_stwu with rS = rA, as in every stack frame: stores the old r1
+     * and leaves r1 16 lower. Taken as an invalid form, it raises a
+     * program interrupt and the test never ends.
+     */
+    mr      %r8, %r1
+    e_stwu  %r1, -16(%r1)
+    e_lwz   %r9, 0(%r1)
+    subf    %r10, %r1, %r8
+    mr      %r1, %r8
+    cmplw   %r9, %r8
+    se_beq  7f
+    se_addi %r31, 1
+7:
+    e_cmpi  %cr0, %r10, 16
+    se_beq  8f
+    se_addi %r31, 1
+8:
     e_lis   %r3, TEST_CTL@h
     e_add16i %r3, %r3, TEST_CTL@l
     e_stw   %r31, 0(%r3)

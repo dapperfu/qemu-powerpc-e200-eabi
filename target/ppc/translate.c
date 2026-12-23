@@ -5692,7 +5692,11 @@ static bool vle_d8(DisasContext *ctx, uint32_t insn)
     if (kind > 9 || kind == 7) {
         return false;
     }
-    if (ra == 0 || (kind <= 6 && ra == rd) ||
+    /*
+     * Kinds 0-3 load with update and 4-6 store with update; only the
+     * loads may not name rA as the target.
+     */
+    if (ra == 0 || (kind <= 3 && ra == rd) ||
         (kind >= 8 && rd <= ra)) {
         gen_inval_exception(ctx, POWERPC_EXCP_INVAL_INVAL);
         return true;
