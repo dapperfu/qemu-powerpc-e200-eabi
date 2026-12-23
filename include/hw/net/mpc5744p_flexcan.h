@@ -22,7 +22,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PFlexCANState, MPC5744P_FLEXCAN)
 
 #define MPC5744P_FLEXCAN_MMIO_SIZE  0x4000
 #define MPC5744P_FLEXCAN_NUM_MB     64
-#define MPC5744P_FLEXCAN_NUM_REGS   (0x980 / 4)
+/* Registers, buffers, masks and the memory error registers up to 0xAFC */
+#define MPC5744P_FLEXCAN_NUM_REGS   (0xb00 / 4)
+#define MPC5744P_FLEXCAN_FIFO_DEPTH 6
 
 /*
  * Interrupt outputs, in the order of the INTC vectors of one module
@@ -73,6 +75,37 @@ struct MPC5744PFlexCANState {
     uint64_t serviced;
     bool smb_pending;
     qemu_can_frame smb;
+
+    /* Rx FIFO (MPC5744PRM 45.3.29, 45.4.7): frames, IDHIT and time stamps */
+    qemu_can_frame fifo[MPC5744P_FLEXCAN_FIFO_DEPTH];
+    uint16_t fifo_idhit[MPC5744P_FLEXCAN_FIFO_DEPTH];
+    uint16_t fifo_stamp[MPC5744P_FLEXCAN_FIFO_DEPTH];
+    uint8_t fifo_head;
+    uint8_t fifo_count;
+
+    /* Transmit buffers whose abort waits for the frame on the bus (45.4.6.1) */
+    uint64_t abort_pending;
+
+    /* Bus off (45.3.8): runs of 11 recessive bits counted toward recovery */
+    QEMUTimer *boff_timer;
+    uint32_t boff_runs;
+    int64_t recessive_since;
+
+    /* Free running timer: bit times since this value (CTRL1[TSYN] resets) */
+    int64_t timer_base;
+
+    /* CAN Rx history for triple sampling (CTRL1[SMP]) */
+    int64_t rx_edge_time[2];
+    bool rx_edge_level[2];
+
+    /* fc_tx_pending is running: a frame it sends may come back at once */
+    bool sending;
+    /* Sends remote answers after the frame that asked for them is done */
+    QEMUBH *answer_bh;
+
+    /* Last transmitted CRC (CAN_CRCR) */
+    uint16_t tx_crc;
+    uint8_t tx_crc_mb;
 
     /* Registers as 32-bit words, indexed by offset / 4 */
     uint32_t regs[MPC5744P_FLEXCAN_NUM_REGS];

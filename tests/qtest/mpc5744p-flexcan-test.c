@@ -567,6 +567,8 @@ static void test_pins(void)
     g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
     g_assert_cmphex(rd(qts, CAN0, IFLAG1), ==, 1 << 0);
     g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(4))), ==, RX_EMPTY);
+    /* With IRMQ = 0 that read locked the empty MB (45.4.6.3 note 1) */
+    rd(qts, CAN1, TIMER);
 
     mux_can1(qts, false, true);
     can_send(qts, CAN0, 0, 0, STD(0x123), 1, 0xA5000000, 0);
@@ -601,6 +603,7 @@ typedef struct Remote {
     int rx_count;
     int tx_count;
     int err_count;
+    bool stuck_recessive;           /* CAN Rx never sees a dominant level */
 } Remote;
 
 static void remote_init(Remote *r)
@@ -623,7 +626,7 @@ static void remote_run(QTestState *qts, Remote *r, int bits)
         if (r->tick == 0 && r->pending && can_bit_idle(&r->node)) {
             can_bit_begin_tx(&r->node, r->pending);
         }
-        bus = tx && can_bit_level(&r->node);
+        bus = r->stuck_recessive || (tx && can_bit_level(&r->node));
         if (!bus && can_bit_idle(&r->node)) {
             /* SOF from CAN_0: hard synchronisation */
             can_bit_begin_rx(&r->node);
@@ -759,6 +762,270 @@ static void test_bits_no_ack(void)
     qtest_quit(qts);
 }
 
+
+#define CTRL2       0x34
+#define ESR2        0x38
+#define CRCR        0x44
+#define RXFGMASK    0x48
+#define RXFIR       0x4C
+#define ECR         0x1C
+#define MECR        0xAE0
+#define ERRIAR      0xAE4
+#define ERRIDPR     0xAE8
+#define RERRAR      0xAF0
+#define ERRSR       0xAFC
+#define MCR_RFEN    0x20000000
+#define MCR_WRNEN   0x00200000
+#define MCR_AEN     0x00001000
+#define MCR_FREEZE  (MCR_FRZ | MCR_HALT | MCR_RUN)
+#define CTRL1_LPB   0x00001000
+#define CTRL2_RESET 0x00800000
+#define CTRL2_ECRWRE 0x20000000
+#define CTRL2_RRS   0x00020000
+#define TX_ABORT    0x9
+#define TX_RANSWER  0xa
+#define FIFO_AVAIL  (1u << 5)
+#define FIFO_WARN   (1u << 6)
+#define FIFO_OVF    (1u << 7)
+#define ESR1_FLTCONF 0x00000030
+#define ESR1_BOFFINT 0x00000004
+#define ESR1_TWRNINT 0x00020000
+#define ESR1_TXWRN  0x00000200
+#define ESR1_RXWRN  0x00000100
+
+/*
+ * Rx FIFO (MPC5744PRM 45.3.29, 45.4.7): format A table at 0xE0, frames
+ * out at MB0 with RXFIR[IDHIT], BUF5I written 1 to pop, BUF6I at five
+ * frames, BUF7I when a sixth is followed by a seventh.
+ */
+static void test_rx_fifo(void)
+{
+    QTestState *qts = can_start();
+    int i;
+
+    wr(qts, CAN1, MCR, MCR_FREEZE | MCR_RFEN);
+    wr(qts, CAN1, 0xE0, STD(0x123) << 1);   /* element 0: ID 0x123 */
+    wr(qts, CAN1, 0xE4, STD(0x200) << 1);   /* element 1: ID 0x200 */
+    for (i = 2; i < 8; i++) {
+        wr(qts, CAN1, 0xE0 + 4 * i, 0x3FFFFFFE);
+    }
+    wr(qts, CAN1, MCR, MCR_RUN | MCR_RFEN);
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    for (i = 0; i < 6; i++) {
+        can_send(qts, CAN0, 8, 0, STD(0x200), 1, (uint32_t)i << 24, 0);
+        g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_WARN, ==,
+                        i >= 4 ? FIFO_WARN : 0);
+    }
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_OVF, ==, 0);
+    can_send(qts, CAN0, 8, 0, STD(0x123), 1, 0x77000000, 0);
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_OVF, ==, FIFO_OVF);
+
+    for (i = 0; i < 6; i++) {
+        g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_AVAIL, ==, FIFO_AVAIL);
+        g_assert_cmphex(rd(qts, CAN1, MB_ID(0)), ==, STD(0x200));
+        g_assert_cmphex(rd(qts, CAN1, RXFIR), ==, 1);
+        g_assert_cmphex(rd(qts, CAN1, MB_D0(0)), ==, (uint32_t)i << 24);
+        wr(qts, CAN1, IFLAG1, FIFO_AVAIL);
+    }
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_AVAIL, ==, 0);
+    /* A frame no filter accepts does not enter */
+    can_send(qts, CAN0, 8, 0, STD(0x124), 1, 0, 0);
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1) & FIFO_AVAIL, ==, 0);
+    can_send(qts, CAN0, 8, 0, STD(0x123), 2, 0xBEEF0000, 0);
+    g_assert_cmphex(rd(qts, CAN1, RXFIR), ==, 0);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(0)), ==, 0xBEEF0000);
+    qtest_quit(qts);
+}
+
+/*
+ * Remote frames (45.4.8.1): with RRS = 0 a mailbox with CODE 0b1010 and
+ * the same ID answers; the request mailbox becomes a receive one and
+ * takes the answer. With RRS = 1 the request is stored like data.
+ */
+static void test_remote(void)
+{
+    QTestState *qts = can_start();
+
+    wr(qts, CAN1, MB_ID(8), STD(0x055));
+    wr(qts, CAN1, MB_D0(8), 0xCAFE0000);
+    wr(qts, CAN1, MB_CS(8), CS(TX_RANSWER, 2));
+    wr(qts, CAN1, MCR, MCR_RUN);
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    can_send(qts, CAN0, 0, CS_RTR, STD(0x055), 2, 0, 0);
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1), ==, 1u << 8);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(8))), ==, TX_RANSWER);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(0)), ==, 0xCAFE0000);
+
+    wr(qts, CAN1, MCR, MCR_FREEZE);
+    wr(qts, CAN1, CTRL2, CTRL2_RESET | CTRL2_RRS);
+    wr(qts, CAN1, MB_ID(9), STD(0x066));
+    wr(qts, CAN1, MB_CS(9), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, MCR, MCR_RUN);
+    can_send(qts, CAN0, 1, CS_RTR, STD(0x066), 0, 0, 0);
+    g_assert_cmphex(rd(qts, CAN1, MB_CS(9)) & (0xf << 24 | CS_RTR), ==,
+                    CS(RX_FULL, 0) | CS_RTR);
+    qtest_quit(qts);
+}
+
+/*
+ * Abort (MCR[AEN], 45.4.6.1): a frame not yet started is inactivated
+ * with CODE 0b1001 and its flag; a transmit buffer with its flag set
+ * refuses writes until the flag is cleared.
+ */
+static void test_abort(void)
+{
+    QTestState *qts = can_start_unrouted();
+
+    wr(qts, CAN0, MCR, MCR_RUN | MCR_AEN);
+    can_send(qts, CAN0, 0, 0, STD(0x100), 1, 0, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_DATA);
+    wr(qts, CAN0, MB_CS(0), CS(TX_ABORT, 1));
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_ABORT);
+    g_assert_cmphex(rd(qts, CAN0, IFLAG1), ==, 1);
+
+    mux_can0(qts, true, true);
+    wr(qts, CAN0, MB_CS(0), CS(TX_DATA, 1));
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_ABORT);
+    wr(qts, CAN0, IFLAG1, 1);
+    wr(qts, CAN0, MB_CS(0), CS(TX_DATA, 1));
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
+    qtest_quit(qts);
+}
+
+/* Loop-back (45.4.10): the frame comes back, nothing reaches the bus */
+static void test_loopback(void)
+{
+    QTestState *qts = can_start();
+
+    wr(qts, CAN1, MB_ID(4), STD(0x077));
+    wr(qts, CAN1, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, MCR, MCR_RUN | MCR_IRMQ);
+    wr(qts, CAN0, MB_ID(4), STD(0x077));
+    wr(qts, CAN0, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN0, CTRL1, CTRL1_LPB);
+    wr(qts, CAN0, MCR, MCR_RUN | MCR_SRXDIS | MCR_IRMQ);
+    can_send(qts, CAN0, 0, 0, STD(0x077), 1, 0x42000000, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(4))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(4)), ==, 0x42000000);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(4))), ==, RX_EMPTY);
+    qtest_quit(qts);
+}
+
+/*
+ * ECR, CTRL2, RXFGMASK and RXIMRn are written only in Freeze mode; the
+ * counters there give the fault confinement state (45.3.8).
+ */
+static void test_freeze_only(void)
+{
+    QTestState *qts = can_start();
+
+    wr(qts, CAN0, MCR, MCR_FREEZE);
+    wr(qts, CAN0, RXIMR(0), 0x11111111);
+    wr(qts, CAN0, MCR, MCR_RUN);
+    wr(qts, CAN0, RXIMR(0), 0x22222222);
+    wr(qts, CAN0, ECR, 0x9090);
+    g_assert_cmphex(rd(qts, CAN0, RXIMR(0)), ==, 0x11111111);
+    g_assert_cmphex(rd(qts, CAN0, ECR), ==, 0);
+
+    wr(qts, CAN0, MCR, MCR_FREEZE);
+    wr(qts, CAN0, ECR, 0x6090);     /* REC 96, TEC 144 */
+    g_assert_cmphex(rd(qts, CAN0, ESR1) &
+                    (ESR1_FLTCONF | ESR1_TXWRN | ESR1_RXWRN), ==,
+                    0x10 | ESR1_TXWRN | ESR1_RXWRN);
+    wr(qts, CAN0, ECR, 0);
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & ESR1_FLTCONF, ==, 0);
+    qtest_quit(qts);
+}
+
+/* CAN_ESR2 lowest inactive mailbox; CAN_CRCR the CRC last sent */
+static void test_esr2_crcr(void)
+{
+    qemu_can_frame f = { .can_id = 0x321, .can_dlc = 2,
+                         .data = { 0x12, 0x34 } };
+    uint8_t bits[CAN_BIT_MAX_PLAIN];
+    size_t len = can_bit_encode(&f, bits);
+    uint16_t crc = 0;
+    size_t i;
+    QTestState *qts = can_start();
+
+    for (i = len - 15; i < len; i++) {
+        crc = crc << 1 | bits[i];
+    }
+    wr(qts, CAN0, MCR, MCR_RUN);
+    wr(qts, CAN0, MB_CS(0), CS(RX_EMPTY, 0));
+    g_assert_cmphex(rd(qts, CAN0, ESR2) & 0x00060000, ==, 0x00060000);
+    can_send(qts, CAN0, 3, 0, STD(0x321), 2, 0x12340000, 0);
+    g_assert_cmphex(rd(qts, CAN0, CRCR), ==, 3u << 16 | crc);
+    qtest_quit(qts);
+}
+
+/*
+ * Memory error injection (45.4.13): MECR opens only through CTRL2[ECRWRE]
+ * then ECRWRDIS = 0; one flipped bit is corrected and reported in ERRSR
+ * CEIF, two are not and report HANCEIF with RERRAR[NCE].
+ */
+static void test_ecc(void)
+{
+    QTestState *qts = can_start();
+
+    wr(qts, CAN0, MCR, MCR_FREEZE);
+    wr(qts, CAN0, MB_CS(1), 0x0A0B0C0D);
+    wr(qts, CAN0, MECR, 0x000C0080);            /* no ECRWRE: refused */
+    g_assert_cmphex(rd(qts, CAN0, MECR), ==, 0x800C0080);
+    wr(qts, CAN0, CTRL2, CTRL2_RESET | CTRL2_ECRWRE);
+    wr(qts, CAN0, MECR, 0x000C0080);
+    wr(qts, CAN0, MECR, 0x000D8080);            /* HAERRIE, CEI_MSK */
+    g_assert_cmphex(rd(qts, CAN0, MECR), ==, 0x000D8080);
+    wr(qts, CAN0, ERRIAR, 0x10);                /* MB1 C/S */
+    wr(qts, CAN0, ERRIDPR, 0x00000001);
+    g_assert_cmphex(rd(qts, CAN0, MB_CS(1)), ==, 0x0A0B0C0D);
+    g_assert_cmphex(rd(qts, CAN0, ERRSR), ==, 0x00010000);
+    g_assert_cmphex(rd(qts, CAN0, RERRAR), ==, 0x00040010);
+    wr(qts, CAN0, ERRSR, 0x00010000);
+    wr(qts, CAN0, ERRIDPR, 0x00000003);
+    rd(qts, CAN0, MB_CS(1));
+    g_assert_cmphex(rd(qts, CAN0, ERRSR) & 0x00080000, ==, 0x00080000);
+    g_assert_cmphex(rd(qts, CAN0, RERRAR), ==, 0x01040010);
+    qtest_quit(qts);
+}
+
+/*
+ * Fault confinement on the pins (45.3.8): with CAN Rx stuck recessive
+ * every dominant bit sent is a bit error, TEC climbs by 8 through error
+ * passive (with TWRNINT at 96) to bus off at 256, and 128 runs of 11
+ * recessive bits later the controller is error active again.
+ */
+static void test_bits_bus_off(void)
+{
+    Remote r;
+    QTestState *qts = can_start_bits(&r);
+    int bits = 0;
+
+    wr(qts, CAN0, MCR, MCR_RUN | MCR_WRNEN);
+    r.stuck_recessive = true;
+    can_send(qts, CAN0, 0, 0, STD(0x321), 1, 0x01000000, 0);
+    while ((rd(qts, CAN0, ESR1) & ESR1_FLTCONF) != 0x20 && bits < 4000) {
+        remote_run(qts, &r, 10);
+        bits += 10;
+    }
+    g_assert_cmpint(bits, <, 4000);
+    g_assert_cmphex(rd(qts, CAN0, ESR1) & (ESR1_BOFFINT | ESR1_TWRNINT), ==,
+                    ESR1_BOFFINT | ESR1_TWRNINT);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_DATA);
+
+    bits = 0;
+    while ((rd(qts, CAN0, ESR1) & ESR1_FLTCONF) == 0x20 && bits < 2000) {
+        remote_run(qts, &r, 10);
+        bits += 10;
+    }
+    g_assert_cmpint(bits, >=, 128 * 11 - 20);
+    g_assert_cmpint(bits, <=, 128 * 11 + 20);
+    qtest_quit(qts);
+}
+
 /* With CAN Rx from no pad, CAN_0 stays off the bus */
 static void test_bits_unrouted(void)
 {
@@ -820,5 +1087,13 @@ int main(int argc, char **argv)
                    test_bits_arbitration);
     qtest_add_func("/mpc5744p-flexcan/bits/no-ack", test_bits_no_ack);
     qtest_add_func("/mpc5744p-flexcan/bits/unrouted", test_bits_unrouted);
+    qtest_add_func("/mpc5744p-flexcan/rx-fifo", test_rx_fifo);
+    qtest_add_func("/mpc5744p-flexcan/remote", test_remote);
+    qtest_add_func("/mpc5744p-flexcan/abort", test_abort);
+    qtest_add_func("/mpc5744p-flexcan/loopback", test_loopback);
+    qtest_add_func("/mpc5744p-flexcan/freeze-only", test_freeze_only);
+    qtest_add_func("/mpc5744p-flexcan/esr2-crcr", test_esr2_crcr);
+    qtest_add_func("/mpc5744p-flexcan/ecc", test_ecc);
+    qtest_add_func("/mpc5744p-flexcan/bits/bus-off", test_bits_bus_off);
     return g_test_run();
 }
