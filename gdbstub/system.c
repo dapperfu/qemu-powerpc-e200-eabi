@@ -120,14 +120,48 @@ void gdb_syscall_handling(const char *syscall_packet)
     qemu_cpu_kick(gdbserver_state.c_cpu);
 }
 
+/* The next pause is not a stop the client is told about */
+static bool gdb_pause_is_quiet;
+
+void gdb_quiet_stop(void)
+{
+    gdb_pause_is_quiet = true;
+}
+
+/* Answer a resume with the machine already paused */
+void gdb_reply_paused(void)
+{
+    CPUState *cpu = gdbserver_state.c_cpu;
+    g_autoptr(GString) buf = g_string_new(NULL);
+    g_autoptr(GString) tid = g_string_new(NULL);
+
+    if (!cpu) {
+        return;
+    }
+    gdb_append_thread_id(cpu, tid);
+    gdb_set_stop_cpu(cpu);
+    g_string_printf(buf, "T%02xthread:%s;", GDB_SIGNAL_INT, tid->str);
+    gdb_put_packet(buf->str);
+    gdbserver_state.allow_stop_reply = false;
+
+    /* A single step that has not run yet is called off */
+    cpu_single_step(cpu, 0);
+}
+
 static void gdb_vm_state_change(void *opaque, bool running, RunState state)
 {
     CPUState *cpu = gdbserver_state.c_cpu;
     g_autoptr(GString) buf = g_string_new(NULL);
     g_autoptr(GString) tid = g_string_new(NULL);
+    bool quiet = gdb_pause_is_quiet;
     int ret;
 
-    if (running || gdbserver_state.state == RS_INACTIVE) {
+    if (running) {
+        return;
+    }
+    gdb_pause_is_quiet = false;
+    if (gdbserver_state.state == RS_INACTIVE ||
+        (quiet && state == RUN_STATE_PAUSED)) {
         return;
     }
 

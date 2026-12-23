@@ -359,12 +359,19 @@ reports what changed, stops, and sends the next SYNC.
 
 Only CONTINUE moves machine time. A resume from anything else, such as
 the gdbstub (``c``, ``s``, detach ``D``) or QMP ``cont``, stops the
-machine again where it is before any instruction runs, without a SYNC:
-the debugger sees it stop with ``SIGINT`` at once, and the next SYNC
-still comes one quantum after the CONTINUE that answers the last one.
-A debugger can inspect the machine between boundaries and catch
-breakpoints during a CONTINUE, but not run it on its own.
-``tests/e200/sil_gdb_hold.py`` checks this.
+machine again where it is before any instruction runs, without a SYNC,
+and the next SYNC still comes one quantum after the CONTINUE that
+answers the last one. The debugger is not told of that stop, nor of the
+stops at the boundaries: to it the machine keeps running through the
+harness's quanta until a breakpoint, a watchpoint or a single step,
+which a CONTINUE runs into. The machine then stops before its boundary,
+the debugger gets its stop reply and the SYNC has ``stopped`` ``debug``.
+An interrupt from the debugger while the harness holds the machine is
+answered at once with ``SIGINT`` and calls off a single step that has
+not run yet. A debugger can inspect the machine between boundaries and
+catch breakpoints during a CONTINUE, but not run it on its own.
+``tests/e200/sil_gdb_hold.py`` and ``tests/e200/sil_gdb_break.py``
+check this.
 
 Disconnecting, reconnecting, backpressure
 -----------------------------------------
