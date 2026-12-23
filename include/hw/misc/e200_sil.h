@@ -166,6 +166,7 @@ struct E200SILState {
 
     /* Lockstep */
     bool running;           /* between CONTINUE and the next boundary */
+    bool held;              /* resumed by a debugger, stopping again */
     int64_t boundary;       /* the boundary the machine runs to or is at */
     uint64_t boundary_count;
     int64_t sync_seq;       /* seq of the last SYNC, which CONTINUE names */
