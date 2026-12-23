@@ -82,15 +82,15 @@ static const struct {
 };
 
 typedef enum {
-    REG_NONE,
-    REG_CTRL,
-    REG_ERR_FLAG,
-    REG_DEBUG,
-    REG_CE_STS,
-    REG_CE_ADDR,
-    REG_UCE_STS,
-    REG_UCE_ADDR,
-    REG_OFLW,
+    MEMU_REG_NONE,
+    MEMU_REG_CTRL,
+    MEMU_REG_ERR_FLAG,
+    MEMU_REG_DEBUG,
+    MEMU_REG_CE_STS,
+    MEMU_REG_CE_ADDR,
+    MEMU_REG_UCE_STS,
+    MEMU_REG_UCE_ADDR,
+    MEMU_REG_OFLW,
 } MEMURegKind;
 
 static MEMURegKind memu_decode(hwaddr off, unsigned *src, unsigned *idx)
@@ -99,11 +99,11 @@ static MEMURegKind memu_decode(hwaddr off, unsigned *src, unsigned *idx)
 
     switch (off) {
     case A_CTRL:
-        return REG_CTRL;
+        return MEMU_REG_CTRL;
     case A_ERR_FLAG:
-        return REG_ERR_FLAG;
+        return MEMU_REG_ERR_FLAG;
     case A_DEBUG:
-        return REG_DEBUG;
+        return MEMU_REG_DEBUG;
     }
     for (b = 0; b < MPC5744P_MEMU_NUM_SOURCES; b++) {
         hwaddr base = memu_block[b].base;
@@ -112,20 +112,20 @@ static MEMURegKind memu_decode(hwaddr off, unsigned *src, unsigned *idx)
         *src = b;
         if (off >= base && off < uce) {
             *idx = (off - base) / 8;
-            return (off & 4) ? REG_CE_ADDR : REG_CE_STS;
+            return (off & 4) ? MEMU_REG_CE_ADDR : MEMU_REG_CE_STS;
         }
         if (off == uce) {
-            return REG_UCE_STS;
+            return MEMU_REG_UCE_STS;
         }
         if (off == uce + 4) {
-            return REG_UCE_ADDR;
+            return MEMU_REG_UCE_ADDR;
         }
         if (off >= uce + 8 && off < uce + 8 + 4 * memu_block[b].oflw) {
             *idx = (off - uce - 8) / 4;
-            return REG_OFLW;
+            return MEMU_REG_OFLW;
         }
     }
-    return REG_NONE;
+    return MEMU_REG_NONE;
 }
 
 static void memu_update(MPC5744PMEMUState *s)
@@ -200,21 +200,21 @@ static uint32_t memu_read_reg(MPC5744PMEMUState *s, hwaddr off)
     unsigned src = 0, idx = 0;
 
     switch (memu_decode(off, &src, &idx)) {
-    case REG_CTRL:
+    case MEMU_REG_CTRL:
         return 0;           /* SWR self-clears */
-    case REG_ERR_FLAG:
+    case MEMU_REG_ERR_FLAG:
         return s->err_flag;
-    case REG_DEBUG:
+    case MEMU_REG_DEBUG:
         return s->debug;
-    case REG_CE_STS:
+    case MEMU_REG_CE_STS:
         return s->ce_sts[src][idx];
-    case REG_CE_ADDR:
+    case MEMU_REG_CE_ADDR:
         return s->ce_addr[src][idx];
-    case REG_UCE_STS:
+    case MEMU_REG_UCE_STS:
         return s->uce_sts[src];
-    case REG_UCE_ADDR:
+    case MEMU_REG_UCE_ADDR:
         return s->uce_addr[src];
-    case REG_OFLW:
+    case MEMU_REG_OFLW:
         return s->oflw[src][idx];
     default:
         qemu_log_mask(LOG_GUEST_ERROR, "mpc5744p-memu: read from reserved "
@@ -231,20 +231,20 @@ static void memu_write_reg(MPC5744PMEMUState *s, hwaddr off, uint32_t val,
     uint32_t old;
 
     switch (memu_decode(off, &src, &idx)) {
-    case REG_CTRL:
+    case MEMU_REG_CTRL:
         if (val & mask & CTRL_SWR) {
             /* The reporting tables are kept (68.6.5 note) */
             s->err_flag = 0;
             memset(s->oflw, 0, sizeof(s->oflw));
         }
         break;
-    case REG_ERR_FLAG:
+    case MEMU_REG_ERR_FLAG:
         s->err_flag &= ~(val & mask);
         break;
-    case REG_DEBUG:
+    case MEMU_REG_DEBUG:
         s->debug = ((s->debug & ~mask) | (val & mask)) & FLAG_MASK;
         break;
-    case REG_CE_STS:
+    case MEMU_REG_CE_STS:
         old = s->ce_sts[src][idx];
         s->ce_sts[src][idx] = ((old & ~mask) | (val & mask)) &
                               (STS_VLD | STS_BAD_BIT);
@@ -252,20 +252,20 @@ static void memu_write_reg(MPC5744PMEMUState *s, hwaddr off, uint32_t val,
             memu_flag(s, src, FLAG_CE);     /* 68.7.1 */
         }
         break;
-    case REG_CE_ADDR:
+    case MEMU_REG_CE_ADDR:
         s->ce_addr[src][idx] = (s->ce_addr[src][idx] & ~mask) | (val & mask);
         break;
-    case REG_UCE_STS:
+    case MEMU_REG_UCE_STS:
         old = s->uce_sts[src];
         s->uce_sts[src] = ((old & ~mask) | (val & mask)) & STS_VLD;
         if (!(old & STS_VLD) && (s->uce_sts[src] & STS_VLD)) {
             memu_flag(s, src, FLAG_UCE);
         }
         break;
-    case REG_UCE_ADDR:
+    case MEMU_REG_UCE_ADDR:
         s->uce_addr[src] = (s->uce_addr[src] & ~mask) | (val & mask);
         break;
-    case REG_OFLW:
+    case MEMU_REG_OFLW:
         s->oflw[src][idx] &= ~(val & mask);
         break;
     default:
