@@ -44,6 +44,8 @@
 #define CTRL3       0x12
 #define STS         0x14
 #define INTDMA      0x16
+#define CMPLD1      0x18
+#define CMPLD2      0x1A
 #define CCCTRL      0x1C
 #define ENBL        (ET + 0x10C)
 
@@ -56,6 +58,7 @@
 #define CTRL2_INPUT     0x2000
 #define CTRL2_VAL       0x1000
 #define CTRL2_FORCE     0x0800
+#define STS_TCF2        0x0004
 #define STS_TCF1        0x0002
 #define STS_TCF         0x0001
 
@@ -225,6 +228,37 @@ static void test_force(void)
     qtest_quit(qts);
 }
 
+/*
+ * LENGTH with COMP2 equal to LOAD (0): every count matches COMP2 and
+ * reloads 0, so the counter stays at 0 (39.3.8, "upon matching either
+ * COMP register"). After the first of those compares nothing changes,
+ * and the model must not make an event of every count. This is the green
+ * LED PWM of the HeartBeatCAN example at duty 0.
+ */
+static void test_length_idle(void)
+{
+    QTestState *qts = start();
+    int64_t first, next;
+
+    wr(qts, 5, LOAD, 0);
+    wr(qts, 5, COMP1, 8000);
+    wr(qts, 5, CMPLD1, 8000);
+    wr(qts, 5, COMP2, 0);
+    wr(qts, 5, CMPLD2, 0);
+    wr(qts, 5, CCCTRL, 0x8000);         /* CLC2 100 */
+    wr(qts, 5, CTRL2, CTRL2_OEN | 0x0028);  /* OPS, OUTMODE 1000 */
+    wr(qts, 5, CTRL1, CTRL1_COUNT_CLK | CTRL1_LENGTH);
+
+    first = qtest_clock_step_next(qts);
+    g_assert_cmphex(rd(qts, 5, STS) & STS_TCF2, ==, STS_TCF2);
+    next = qtest_clock_step_next(qts);
+    g_assert_cmpint(next - first, >, (int64_t)(8000 * MOTC_NS));
+    qtest_clock_step(qts, 1000000);
+    g_assert_cmpint(rd(qts, 5, CNTR), ==, 0);
+    g_assert_cmphex(rd(qts, 5, STS) & STS_TCF1, ==, 0);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -235,5 +269,6 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-etimer/cascade", test_cascade);
     qtest_add_func("/mpc5744p-etimer/once", test_once);
     qtest_add_func("/mpc5744p-etimer/force", test_force);
+    qtest_add_func("/mpc5744p-etimer/length-idle", test_length_idle);
     return g_test_run();
 }
