@@ -1263,6 +1263,24 @@ uint32_t HELPER(efsnmsub)(CPUPPCState *env, uint32_t a, uint32_t b, uint32_t d)
                       float_muladd_negate_c | float_muladd_negate_result);
 }
 
+/*
+ * efssqrt (e200z4RM 6.3): zero and denormal give a zero of their sign,
+ * any other negative operand -0, +Infinity and +NaN pmax
+ */
+uint32_t HELPER(efssqrt)(CPUPPCState *env, uint32_t a)
+{
+    if (!(a & 0x7f800000)) {
+        return a & 0x80000000;
+    }
+    if (a & 0x80000000) {
+        return 0x80000000;
+    }
+    if ((a & 0x7f800000) == 0x7f800000) {
+        return 0x7f7fffff;
+    }
+    return float32_val(float32_sqrt(make_float32(a), &env->vec_status));
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \

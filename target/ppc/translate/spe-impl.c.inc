@@ -1089,6 +1089,19 @@ static inline void gen_efsneg(DisasContext *ctx)
     tcg_gen_xori_tl(cpu_gpr[rD(ctx->opcode)], cpu_gpr[rA(ctx->opcode)],
                     0x80000000);
 }
+static inline void gen_efssqrt(DisasContext *ctx)
+{
+    TCGv_i32 t0;
+
+    if (!(ctx->insns_flags2 & PPC2_EFPU2)) {
+        gen_speundef(ctx);
+        return;
+    }
+    t0 = tcg_temp_new_i32();
+    tcg_gen_trunc_tl_i32(t0, cpu_gpr[rA(ctx->opcode)]);
+    gen_helper_efssqrt(t0, tcg_env, t0);
+    tcg_gen_extu_i32_tl(cpu_gpr[rD(ctx->opcode)], t0);
+}
 
 /* Conversion */
 GEN_SPEFPUOP_CONV_32_32(efscfui);
@@ -1117,7 +1130,7 @@ GEN_SPE(efsmax,   efsmin,   0x18, 0x0A, 0x00000000, 0x00000000, PPC_NONE);
 GEN_SPE(efsmadd, efsmsub,  0x01, 0x0B, 0x00000000, 0x00000000, PPC_NONE);
 GEN_SPE(efsnmadd, efsnmsub, 0x05, 0x0B, 0x00000000, 0x00000000, PPC_NONE);
 GEN_SPE(efsabs,   efsnabs,  0x02, 0x0B, 0x0000F800, 0x0000F800, PPC_SPE_SINGLE); //
-GEN_SPE(efsneg,   speundef, 0x03, 0x0B, 0x0000F800, 0xFFFFFFFF, PPC_SPE_SINGLE); //
+GEN_SPE(efsneg,   efssqrt,  0x03, 0x0B, 0x0000F800, 0x0000F800, PPC_SPE_SINGLE);
 GEN_SPE(efsmul,   efsdiv,   0x04, 0x0B, 0x00000000, 0x00000000, PPC_SPE_SINGLE); //
 GEN_SPE(efscmpgt, efscmplt, 0x06, 0x0B, 0x00600000, 0x00600000, PPC_SPE_SINGLE); //
 GEN_SPE(efscmpeq, efscfd,   0x07, 0x0B, 0x00600000, 0x00180000, PPC_SPE_SINGLE); //
