@@ -25,6 +25,11 @@
 # SIUL2 external interrupt of SW1 toggles, and the two logs of the
 # protocol have to be the same.
 #
+# `check-sil-gdb` runs the VLE devkit_sil.elf in strict lockstep with a
+# gdbstub client: sil_gdb_hold.py (a debugger resume does not move
+# machine time) and sil_gdb_break.py (a breakpoint is caught during a
+# CONTINUE, and the boundaries do not answer the client's continue).
+#
 # `check-freertos` runs the Hello_World_FreeRTOS example of the
 # DEVKIT-MPC5744P examples (a VLE image for the e200z4251n3, ELF or BIN)
 # with freertos_leds.py: stepped under -icount, where the LEDs have to
@@ -257,6 +262,17 @@ check-sil: $(DEVKIT_ELFS)
 	done; \
 	exit $$status
 
+check-sil-gdb: $(BUILD)/vle/devkit_sil.elf
+	@status=0; \
+	for t in sil_gdb_hold sil_gdb_break; do \
+	  log=$(BUILD)/$$t.log; \
+	  if timeout $(TIMEOUT) python3 $(SRC_DIR)$$t.py --qemu $(QEMU) \
+	       $(BUILD)/vle/devkit_sil.elf > $$log 2>&1; then \
+	    echo "PASS $$t"; \
+	  else echo "FAIL $$t"; cat $$log; status=1; fi; \
+	done; \
+	exit $$status
+
 FREERTOS_IMAGE ?=
 
 check-freertos:
@@ -289,6 +305,7 @@ check-heartbeatcan:
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all check check-devkit check-sil check-freertos check-heartbeatcan \
+.PHONY: all check check-devkit check-sil check-sil-gdb check-freertos \
+	check-heartbeatcan \
 	clean
 .SECONDARY:

@@ -200,6 +200,7 @@ bool gdb_handle_set_thread_user(uint32_t pid, uint32_t tid); /* user */
 bool gdb_handle_detach_user(uint32_t pid); /* user */
 
 void gdb_handle_query_attached(GArray *params, void *ctx); /* both */
+void gdb_reply_paused(void); /* softmmu */
 
 /* system only */
 void gdb_handle_query_qemu_phy_mem_mode(GArray *params, void *ctx);

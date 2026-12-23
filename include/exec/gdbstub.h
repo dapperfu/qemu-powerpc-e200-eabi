@@ -60,6 +60,17 @@ void gdb_unregister_coprocessor_all(CPUState *cpu);
 bool gdbserver_start(const char *port_or_device, Error **errp);
 
 /**
+ * gdb_quiet_stop() - Do not answer a resume with the next pause
+ *
+ * The next stop of the VM to RUN_STATE_PAUSED sends no stop reply: a
+ * gdb client that resumed the machine keeps waiting, as if it were still
+ * running, for a breakpoint, a single step or its own interrupt. For a
+ * device that stops the machine on its own schedule (system emulation
+ * only; the e200 fork's lockstep harness).
+ */
+void gdb_quiet_stop(void);
+
+/**
  * gdb_feature_builder_init() - Initialize GDBFeatureBuilder.
  * @builder: The builder to be initialized.
  * @feature: The feature to be filled.

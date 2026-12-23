@@ -2331,6 +2331,9 @@ void gdb_set_stop_cpu(CPUState *cpu)
 void gdb_read_byte(uint8_t ch)
 {
     uint8_t reply;
+#ifndef CONFIG_USER_ONLY
+    bool resumed = gdbserver_state.allow_stop_reply;
+#endif
 
     gdbserver_state.allow_stop_reply = false;
 #ifndef CONFIG_USER_ONLY
@@ -2367,6 +2370,14 @@ void gdb_read_byte(uint8_t ch)
             gdbserver_state.allow_stop_reply = true;
         }
         vm_stop(RUN_STATE_PAUSED);
+    } else if (ch == 0x03 && resumed &&
+               gdbserver_state.state == RS_IDLE) {
+        /*
+         * The client resumed the machine, but a gdb_quiet_stop() pause
+         * holds it without telling the client: interrupting it is
+         * answered at once.
+         */
+        gdb_reply_paused();
     } else
 #endif
     {

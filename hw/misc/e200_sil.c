@@ -64,6 +64,7 @@
 #include "migration/vmstate.h"
 #include "system/cpus.h"
 #include "system/runstate.h"
+#include "exec/gdbstub.h"
 #include "system/system.h"
 
 typedef enum {
@@ -2139,7 +2140,13 @@ static void sil_run_timer(void *opaque)
      * it runs in the main loop, where another timer for the same time can
      * wake the CPU up, so the CPUs are paused here. The SYNC goes once the
      * machine has stopped: sil_vm_state().
+     *
+     * A gdb client that resumed the machine is not told about this stop:
+     * to the client the machine keeps running through the harness's
+     * quanta, and the first breakpoint or single step in one of them is
+     * its stop reply.
      */
+    gdb_quiet_stop();
     CPU_FOREACH(cpu) {
         cpu_pause(cpu);
     }
