@@ -127,7 +127,7 @@
       <a href="#features">Features</a>
       <a href="#labs">Labs</a>
       <a href="#start">Get started</a>
-      <a href="#devlog">Dev log</a>
+      <a href="plans/summary.html">Dev log</a>
       <a href="sil.html">qemu-sil</a>
       <a href="sil-lab.html">SIL lab</a>
       <a href="blink6.html">Blink6</a>
@@ -274,131 +274,10 @@ make check-qtest-e200</pre>
 
 <section id="devlog">
   <div class="wrap">
-    <h2>Dev log: three weeks of hackathon</h2>
-    <p class="lead">How the fork got from a stock QEMU checkout (upstream
-       <code>096b0687e6</code>) to a modelled DEVKIT-MPC5744P, written up
-       from the plans in <code>plans/</code> and, where the plans say
-       nothing, from the ~310 commit messages. Times are local, from
-       2026-12-03 to 2026-12-23.</p>
-
-    <h3>The spec</h3>
-    <p>It started with a design draft written with ChatGPT in the sibling
-       LLVM fork, then re-checked against this tree as
-       <code>plans/qemu-mpc5744p.md</code>. The goal was narrow: run the
-       e200/VLE images the LLVM fork builds without the board, so that
-       host-side serial round-trip tests run unchanged against QEMU and
-       the real DEVKIT (D13). Everything else hung off that:</p>
-    <ul>
-      <li><b>D1&ndash;D3:</b> one softmmu target on a fork branch, three
-          new e200 CPU models (e200z4251n3, e200z446n3, e200z760n3), and
-          VLE in the translator through decodetree.</li>
-      <li><b>D4&ndash;D6:</b> e200 exception rules, the z4251n3 MPU, an
-          SoC + board with the SSCM boot-sector search.</li>
-      <li><b>D7&ndash;D10:</b> register-accurate peripherals where the
-          firmware looks, stubs elsewhere; tables generated from the RM.</li>
-      <li><b>D11:</b> an SPE/SPE2/EFPU2 engine, with host SIMD where it
-          pays.</li>
-      <li><b>D13/D14:</b> every bus (UART, LIN, CAN, SPI, I2C, pads)
-          bridged to a Linux host process.</li>
-    </ul>
-    <p>Work was split into milestones Q0&ndash;Q14 plus a serial track
-       S1&ndash;S5, each closed in the plan with test results.</p>
-
-    <h3>Day 1, hours 1&ndash;4: Q0 to Q2</h3>
-    <p>The plan landed at 10:57 and Q0 (build and stock-test baseline)
-       closed half an hour later. By noon Q1 was done: Book E TLB fixes
-       for odd power-of-two and 1&nbsp;KB/2&nbsp;KB pages, the e200
-       alignment rules, three CPU models, an <code>e200-test</code>
-       machine and bare-metal tests. After lunch the plan grew D14
-       (bridge every bus to the host), and by 14:51 Q2 closed with the
-       MPC5744P SoC, the <code>devkit-mpc5744p</code> machine, LINFlexD in
-       UART buffer mode, SWT, SSCM, a test-exit device and their qtests.
-       Fastest stretch of the whole project: the scaffolding was cheap.</p>
-
-    <h3>Day 2: VLE, interrupts, and making it a product</h3>
-    <p>VLE decoding on VLE-only cores went in at noon together with INTC,
-       PIT, FlexCAN and an ADC stub, then their qtests (and a racy
-       LINFlexD receive check got dropped). The evening was packaging and
-       presentation: an upstream-sync procedure, a <code>.deb</code>
-       target and CI artifact, this landing page, README and
-       CONTRIBUTE. Then back to the board: SIUL2, the RGB LED, buttons
-       and pot, real ADC conversions, LIN master/slave frames on
-       <code>serial1</code>.</p>
-
-    <h3>Days 3&ndash;5: the SIL bridge, then a pause</h3>
-    <p>The software-in-the-loop bridge appeared on day 3: a socket that
-       lets a host test drive pads and read them back, with a firmware
-       test running against it. Running FreeRTOS on it shook out a real
-       timing bug, and a fix went into <code>system/</code> so the clock
-       does not warp over a pending stop. A Blink6 lab and an OpenSDA
-       USB plan (with first captures) followed. Day 5 was quiet.</p>
-
-    <h3>Day 6: pins, netlists, and parallel agents</h3>
-    <p>The busiest day, about 80 commits. Pin functions were extracted
-       from the MPC5744P and MPC5748G manuals and the DEVKIT netlists
-       transcribed from the schematics, so the SIUL2 serves both chips
-       and pads drive real board nets (harness protocol 2). The plan of
-       record moved to <code>plans/qemu-mpc5xxx-spc5.md</code>, covering
-       MPC5xxx and ST SPC5 parts. Work then fanned out to five parallel
-       branches (VLE firmware, buses, mux/PWM, bridge, MPC5748G) merged
-       that evening: DSPI, I2C/SPI lab peers, FlexPWM measured at the
-       pads, MC_CGM aux clock, peripherals reaching pins only through the
-       mux, and a whole three-core MPC5748G SoC. The Rust SIL client was
-       split out to its own repository. Late that night a new brief
-       arrived: &ldquo;add a lot of chips, safely&rdquo;, with ISO 26262
-       style traceability.</p>
-
-    <h3>Days 7&ndash;8: references and the V3 plan</h3>
-    <p>Day 7 went to paperwork that paid for itself: a reference
-       inventory and citation checker, architecture matrices for MPC55xx,
-       MPC56xx, MPC57xx, SPC5 and S32R, a gap analysis and a commit
-       errata log. S32R372/S32R274 SoCs and two cores followed, and the
-       e200 boards moved into their own <code>qemu-system-e200</code>
-       binary. Day 8 saved the V3 execution plan with a requirements
-       traceability matrix (every row &ldquo;Not started&rdquo;), a
-       discrepancy register, all twenty e200 CPU models registered, and
-       a VLE opcode census driving the remaining integer forms.</p>
-
-    <h3>Days 9&ndash;16: stopped</h3>
-    <p>No commits for a week. The milestone list was long, and this was
-       the natural stopping point after the plan-of-record churn.</p>
-
-    <h3>Day 17: the peripheral blitz</h3>
-    <p>About 70 commits, again from parallel branches merged at
-       18:00. INTC hardware vector mode, chained PIT, STM, ADC_0&ndash;3
-       with triggers and DMA; a bit-level CAN node; ENET_0 (reusing
-       <code>imx_fec</code> in big-endian mode); eDMA/DMAMUX; FlexRay,
-       SENT, Zipwire/SIPI/LFAST; the full safety set (FCCU, SMPU, XBIC,
-       MEMU, EIM, STCU2, RGM); clocks and modes (XOSC, PLLDIG, MC_ME,
-       CMUs, WKPU, PCU/PMC); eTimer, CTU and SGEN. Peripherals now take
-       their clocks from MC_CGM, and NMI/MCP reach the core. Q6, Q9, Q10
-       and Q14 were checked off in the plan.</p>
-
-    <h3>Days 19&ndash;21: CI, correctness, depth</h3>
-    <p>CI publishes Linux and Windows packages named after branch and
-       tag. A batch of VLE fixes (e_b sign extension, e_li form bit,
-       rS&nbsp;=&nbsp;rA stores, insns_flags2) came from running real
-       compiler output. The nine EFPU2 instructions went in one per
-       commit, upstream master was merged in, and the last night took
-       FlexCAN and LINFlexD from &ldquo;Partial&rdquo; to the whole
-       chapter: Rx FIFO, fault confinement, ECC registers, UART FIFO and
-       DMA, character timing, extended LIN frames. Counted nets in the
-       SIL bridge and a header UART on J175 rounded it off.</p>
-
-    <h3>Design decisions worth remembering</h3>
-    <ul>
-      <li>Serial round-trip testing is the purpose; every model choice
-          is weighed against &ldquo;does the same host test pass on the
-          board?&rdquo;</li>
-      <li>Peripherals reach the outside only through the pin mux and
-          board nets, as on silicon, not by back doors.</li>
-      <li>Time is virtual: PWM waveforms, UART characters and the 1588
-          timer all run on the QEMU clock, so tests are deterministic.</li>
-      <li>The fork is never sent upstream, but commits are kept to
-          upstream's style so it can be rebased.</li>
-      <li>Big plans got superseded rather than edited, and kept as
-          history.</li>
-    </ul>
+    <h2>Dev log</h2>
+    <p class="lead">How the fork was built over three weeks, from the
+       first plan to the modelled DEVKIT-MPC5744P:
+       <a href="plans/summary.html">read the development log</a>.</p>
   </div>
 </section>
 
