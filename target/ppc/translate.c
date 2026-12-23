@@ -5758,14 +5758,19 @@ static bool vle_i16(DisasContext *ctx, uint32_t insn)
     uint32_t ui_rd = vle_split16(insn, false);
     int32_t si_ra = (int32_t)(ui_ra << 16) >> 16;
 
-    switch (sub) {
-    case 0x00: {
+    /*
+     * e_li (LI20 form) is the only one with bit 16 clear; bits 17..20
+     * are the top of its immediate, not a sub-opcode.
+     */
+    if (!(insn & 0x8000)) {
         uint32_t li = (((insn >> 11) & 0xf) << 16) |
                       (((insn >> 16) & 0x1f) << 11) |
                       (insn & 0x7ff);
-        tcg_gen_movi_tl(cpu_gpr[rd], (target_long)((int32_t)(li << 12) >> 12));
+        tcg_gen_movi_tl(cpu_gpr[rd], sextract32(li, 0, 20));
         return true;
     }
+
+    switch (sub) {
     case 0x11:
         tcg_gen_addi_tl(cpu_gpr[ra], cpu_gpr[ra], si_ra);
         gen_set_Rc0(ctx, cpu_gpr[ra]);

@@ -85,6 +85,24 @@ after_illegal:
     se_beq  8f
     se_addi %r31, 1
 8:
+    /*
+     * e_li (LI20) with the top four bits of the immediate set, which
+     * share their place with the sub-opcode of the I16A/I16L forms.
+     */
+    e_li    %r8, -261496
+    e_lis   %r9, 0xfffc
+    e_or2i  %r9, 0x0288
+    cmplw   %r8, %r9
+    se_beq  9f
+    se_addi %r31, 1
+9:
+    e_li    %r8, 0x5a5a5
+    e_lis   %r9, 0x0005
+    e_or2i  %r9, 0xa5a5
+    cmplw   %r8, %r9
+    se_beq  10f
+    se_addi %r31, 1
+10:
     e_lis   %r3, TEST_CTL@h
     e_add16i %r3, %r3, TEST_CTL@l
     e_stw   %r31, 0(%r3)
