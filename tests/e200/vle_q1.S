@@ -56,6 +56,17 @@ after_illegal:
     se_beq  3f
     se_addi %r31, 1
 3:
+    /*
+     * e_b with a negative BD24. A wrong sign extension sends it 32 MB
+     * forward instead, and the test never ends.
+     */
+    e_b     5f
+4:
+    e_b     6f
+5:
+    e_b     4b
+    se_addi %r31, 1
+6:
     e_lis   %r3, TEST_CTL@h
     e_add16i %r3, %r3, TEST_CTL@l
     e_stw   %r31, 0(%r3)

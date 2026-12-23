@@ -5840,7 +5840,8 @@ static bool decode_vle32(DisasContext *ctx, uint32_t insn)
     unsigned opc = insn >> 26;
 
     if (opc == 30 && (insn & 0x02000000) == 0) {
-        int32_t disp = (int32_t)((insn & 0x01fffffe) << 1) >> 1;
+        /* BD24 is bits 1..24, a signed halfword count; bit 0 is LK. */
+        int32_t disp = sextract32(insn, 1, 24) << 1;
         if (insn & 1) {
             tcg_gen_movi_tl(cpu_lr, ctx->cia + 4);
         }
