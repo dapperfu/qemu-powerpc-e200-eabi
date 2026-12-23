@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# Build qemu_<branch>.<git tag>.<YYYYMMDD>.deb with "make deb" and keep it as an artifact.
+# Build qemu-system-e200 for Linux (qemu-e200-<branch>.<git tag>[+dirty].deb,
+# with "make deb") and for Windows (the same name with -win64.zip), and keep
+# the two together as one artifact and one release.
 #
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 
-name: 'Debian package'
+name: 'Packages'
 
 on:
   push:
@@ -16,6 +18,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: deb-${{ github.ref }}
@@ -48,10 +51,10 @@ jobs:
           DEB_MAINTAINER="$GITHUB_REPOSITORY_OWNER
           <$GITHUB_REPOSITORY_OWNER@users.noreply.github.com>"
 
-      # The name holds the tag and the date: find it once for the steps below.
+      # The name holds the branch and the tag: find it once for the steps below.
       - name: Find the package
         run: |
-          deb=$(ls qemu_*.deb)
+          deb=$(ls qemu-e200-*.deb)
           echo "DEB=$deb" >> "$GITHUB_ENV"
 
       - name: Show the package
@@ -70,31 +73,169 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: powerpc-vle-qemu-deb
+          name: part-deb
           path: ${{ env.DEB }}
           if-no-files-found: error
+          retention-days: 1
 
-      # Publish the e200-vle-mpc5744p and e200-vle-v3 builds as GitHub releases so the .deb can be
-      # downloaded without compiling. Only the two newest are kept.
-      - name: Publish the package as a release
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      # The configure and meson scripts must keep their LF line endings.
+      - name: Keep LF line endings
+        shell: pwsh
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # The same toolchain as the msys2-64bit job in .gitlab-ci.d/windows.yml.
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            diffutils git grep make sed
+            mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-dtc
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-glib2
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-zlib
+
+      # Named by the same rule as the .deb, from scripts/deb.mak.
+      - name: Name the package
+        run: |
+          base=$(make -s print-DIST_BASE DEB_BRANCH="$GITHUB_REF_NAME" |
+                 sed -n 's/^DIST_BASE=//p')
+          test -n "$base"
+          echo "ZIP=$base-win64.zip" >> "$GITHUB_ENV"
+          echo "PKG=$base-win64" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          mkdir build-win
+          cd build-win
+          ../configure \
+            --target-list=e200-softmmu \
+            --without-default-features \
+            --enable-system --enable-tcg --enable-fdt \
+            --disable-debug-tcg --enable-strip \
+            "--with-pkgversion=powerpc-vle-qemu"
+          make -j"$(nproc)"
+          make install DESTDIR="$PWD/stage"
+
+      # QEMU on Windows finds its firmware next to the executable, so the
+      # installed tree is taken as it is, wherever the prefix put it, and the
+      # DLLs from MSYS2 that the executable needs go beside it.
+      - name: Package
+        run: |
+          exe=$(find build-win/stage -name qemu-system-e200.exe | head -n1)
+          test -n "$exe"
+          root=$(dirname "$exe")
+          mkdir -p "$PKG"
+          cp -r "$root"/. "$PKG"/
+          ldd "$PKG/qemu-system-e200.exe" |
+            awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u |
+            xargs -r cp -t "$PKG"/
+          cp COPYING "$PKG"/
+          ls -l "$PKG"
+          python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', '.', sys.argv[2])" "${ZIP%.zip}" "$PKG"
+
+      # Run it from the package with nothing from MSYS2 on the PATH, as it
+      # will run on a machine that has only the zip.
+      - name: Run the package
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & ".\$env:PKG\qemu-system-e200.exe" --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $m = & ".\$env:PKG\qemu-system-e200.exe" -machine help | Select-String devkit-mpc5744p
+          if (-not $m) { exit 1 }
+          $m
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-win64
+          path: ${{ env.ZIP }}
+          if-no-files-found: error
+          retention-days: 1
+
+  bundle:
+    needs: [deb, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: dist
+
+      - name: Name the bundle
+        run: |
+          ls -l dist
+          deb=$(cd dist && ls qemu-e200-*.deb)
+          zip=$(cd dist && ls qemu-e200-*-win64.zip)
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+          echo "BUNDLE=${deb%.deb}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BUNDLE }}
+          path: dist/*
+          if-no-files-found: error
+
+      # The parts were only for handing the files to this job.
+      - name: Remove the parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("part-")) | .id' |
+          while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+          done
+
+      # Publish the e200-vle-mpc5744p and e200-vle-v3 builds as GitHub
+      # releases so the packages can be downloaded without compiling.
+      - name: Publish the packages as a release
         if: github.ref == 'refs/heads/e200-vle-mpc5744p' || github.ref == 'refs/heads/e200-vle-v3'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="deb-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" "$DEB" \
+          gh release create "$tag" "dist/$DEB" "dist/$ZIP" \
+            --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "powerpc-vle-qemu .deb (${GITHUB_REF_NAME}, build ${GITHUB_RUN_NUMBER})" \
-            --notes "Automated build of ${GITHUB_SHA::12}. Install with \`sudo apt install ./${DEB}\`; the emulator is /opt/e200-toolchain/bin/qemu-system-e200."
+            --title "$BUNDLE (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Automated build of ${GITHUB_SHA::12} on ${GITHUB_REF_NAME}.
 
-      - name: Keep only the two newest package releases
-        if: github.ref == 'refs/heads/e200-vle-mpc5744p' || github.ref == 'refs/heads/e200-vle-v3'
+          Linux: \`sudo apt install ./${DEB}\`; the emulator is /opt/e200-toolchain/bin/qemu-system-e200.
+          Windows: unpack ${ZIP} and run qemu-system-e200.exe from the folder."
+
+      # Keep the two newest builds: releases and bundled artifacts alike.
+      - name: Keep only the two newest builds
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release list --limit 100 --json tagName,createdAt \
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 \
+            --json tagName,createdAt \
             --jq '[.[] | select(.tagName | startswith("deb-"))]
                   | sort_by(.createdAt) | reverse | .[2:] | .[].tagName' |
           while read -r tag; do
-            gh release delete "$tag" --yes --cleanup-tag
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" \
+              --yes --cleanup-tag
+          done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("qemu-e200-") or . == "powerpc-vle-qemu-deb") | [.created_at, .id] | @tsv' |
+          sort -r | tail -n +3 | cut -f2 |
+          while read -r id; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
           done
