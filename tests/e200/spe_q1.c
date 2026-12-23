@@ -43,6 +43,12 @@ static uint32_t efsmin(uint32_t a, uint32_t b)
     return r;
 }
 
+static uint32_t efsmadd(uint32_t d, uint32_t a, uint32_t b)
+{
+    __asm__ volatile("efsmadd %0, %1, %2" : "+r"(d) : "r"(a), "r"(b));
+    return d;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -82,10 +88,19 @@ static void test_efsmin(void)
     test_end();
 }
 
+static void test_efsmadd(void)
+{
+    test_begin("efsmadd");
+    /* rD = 2*4+1 = 9 */
+    CHECK_EQ(efsmadd(0x3f800000u, 0x40000000u, 0x40800000u), 0x41100000u);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
     test_efsmax();
     test_efsmin();
+    test_efsmadd();
     return failures;
 }

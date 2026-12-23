@@ -1226,6 +1226,25 @@ uint32_t HELPER(efsmin)(CPUPPCState *env, uint32_t a, uint32_t b)
     return efs_minmax_result(r);
 }
 
+/*
+ * Multiply-add into rD, rounded once (e200z4RM 6.3). As for efsmul,
+ * Infinity, NaN and denormal operands take IEEE 754 results rather than
+ * pmax, nmax and zero, and SPEFSCR is not updated.
+ */
+static uint32_t efs_muladd(CPUPPCState *env, uint32_t a, uint32_t b,
+                           uint32_t d, int flags)
+{
+    return float32_val(float32_muladd(make_float32(a), make_float32(b),
+                                      make_float32(d), flags,
+                                      &env->vec_status));
+}
+
+uint32_t HELPER(efsmadd)(CPUPPCState *env, uint32_t a, uint32_t b, uint32_t d)
+{
+    return efs_muladd(env, a, b, d,
+                      0);
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \
