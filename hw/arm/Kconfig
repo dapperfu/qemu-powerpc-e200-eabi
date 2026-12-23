@@ -183,6 +183,14 @@ config SABRELITE
     select FSL_IMX6
     select SSI_M25P80
 
+config SCOBC_A1
+    bool
+    default y
+    depends on TCG && ARM
+    select ARM_V7M
+    select UNIMP
+    select XILINX # UART Lite
+
 config STELLARIS
     bool
     default y
@@ -567,6 +575,7 @@ config ASPEED_SOC
     select AT24C
     select PCI_EXPRESS_ASPEED
     select USB_EHCI_SYSBUS
+    select USB_EHCI_PCI_ASPEED
     select SDHCI
 
 config MPS2

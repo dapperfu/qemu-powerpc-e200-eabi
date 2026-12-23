@@ -18,8 +18,8 @@ class AST2600Machine(AspeedTest):
 
     ASSET_BR2_202511_AST2600_FLASH = Asset(
         ('https://github.com/legoater/qemu-aspeed-boot/raw/master/'
-         'images/ast2600-evb/buildroot-2025.11/flash.img'),
-        'c64a0755501393d570ca318e326e1e9f8372edc5a6452cdccc3649bc9fd2c138')
+         'images/ast2600-evb/buildroot-2026.11/flash.img'),
+        '5cc41014ec0bceb4c77b0f1dae24a9d1ed30826c5ee5391f3f78159ae05ba102')
 
     def test_arm_ast2600_evb_buildroot(self):
         self.set_machine('ast2600-evb')
@@ -50,6 +50,12 @@ class AST2600Machine(AspeedTest):
              'i2c i2c-3: new_device: Instantiated device ds1307 at 0x32')
         year = time.strftime("%Y")
         exec_command_and_wait_for_pattern(self, 'hwclock -f /dev/rtc1', year)
+
+        exec_command_and_wait_for_pattern(self,
+            "i2cdetect -y 3 0x42 0x42 | grep -q '42' && "
+            "printf 'I2C_ECHO_QUICK_%s\\n' OK",
+            "I2C_ECHO_QUICK_OK",
+            "irq handled != irq")
 
         exec_command_and_wait_for_pattern(self,
              'echo slave-24c02 0x1064 > /sys/bus/i2c/devices/i2c-3/new_device',
