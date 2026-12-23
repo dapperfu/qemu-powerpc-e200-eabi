@@ -357,6 +357,15 @@ next quantum takes effect at exactly that time, during the run), and
 answers CONTINUE. QEMU applies what is due, runs to the next boundary,
 reports what changed, stops, and sends the next SYNC.
 
+Only CONTINUE moves machine time. A resume from anything else, such as
+the gdbstub (``c``, ``s``, detach ``D``) or QMP ``cont``, stops the
+machine again where it is before any instruction runs, without a SYNC:
+the debugger sees it stop with ``SIGINT`` at once, and the next SYNC
+still comes one quantum after the CONTINUE that answers the last one.
+A debugger can inspect the machine between boundaries and catch
+breakpoints during a CONTINUE, but not run it on its own.
+``tests/e200/sil_gdb_hold.py`` checks this.
+
 Disconnecting, reconnecting, backpressure
 -----------------------------------------
 

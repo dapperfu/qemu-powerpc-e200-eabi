@@ -2113,6 +2113,8 @@ static void sil_op_continue(E200SILState *s, const QDict *req, int64_t seq)
         return;
     }
     timer_del(&s->sync_timeout);
+    /* A CONTINUE takes over a hold: the run timer is moved to its target */
+    s->held = false;
     s->boundary = target;
     s->boundary_count++;
     if (target == now) {
@@ -2150,7 +2152,28 @@ static void sil_vm_state(void *opaque, bool running, RunState state)
 {
     E200SILState *s = opaque;
 
-    if (running || !s->running) {
+    if (running && !s->running &&
+        (s->mode == E200_SIL_LOCKSTEP || s->strict)) {
+        /*
+         * Something other than CONTINUE resumed the machine: the gdbstub
+         * (c, s, D) or QMP cont. Lockstep never goes on by itself, so the
+         * machine stops again where it is, before any instruction runs:
+         * an expired timer of the virtual clock gives the CPU no budget.
+         * That stop sends no SYNC; the last one is still unanswered.
+         */
+        s->held = true;
+        timer_mod_ns(&s->run_timer, sil_now());
+        return;
+    }
+    if (running) {
+        return;
+    }
+    if (s->held) {
+        s->held = false;
+        timer_del(&s->run_timer);
+        return;
+    }
+    if (!s->running) {
         return;
     }
     s->running = false;
@@ -2294,8 +2317,9 @@ static void sil_event(void *opaque, QEMUChrEvent event)
          * machine in lockstep or strict mode stays stopped until a
          * harness says HELLO again.
          */
-        if (s->running) {
+        if (s->running || s->held) {
             s->running = false;
+            s->held = false;
             timer_del(&s->run_timer);
         }
         if ((s->mode == E200_SIL_LOCKSTEP || s->strict) &&
