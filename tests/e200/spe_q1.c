@@ -27,6 +27,14 @@ static uint32_t efsmul(uint32_t a, uint32_t b)
     return r;
 }
 
+static uint32_t efsmax(uint32_t a, uint32_t b)
+{
+    uint32_t r;
+
+    __asm__ volatile("efsmax %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -42,8 +50,22 @@ static void test_efs(void)
     test_end();
 }
 
+static void test_efsmax(void)
+{
+    test_begin("efsmax");
+    /* 2.0f; +0 over -0; a NaN loses; Infinity gives pmax */
+    CHECK_EQ(efsmax(0x3f800000u, 0x40000000u), 0x40000000u);
+    CHECK_EQ(efsmax(0x80000000u, 0x00000000u), 0x00000000u);
+    CHECK_EQ(efsmax(0x7fc00000u, 0x3f800000u), 0x3f800000u);
+    CHECK_EQ(efsmax(0x7f800000u, 0x3f800000u), 0x7f7fffffu);
+    /* A selected denormal gives a zero of its sign */
+    CHECK_EQ(efsmax(0xbf800000u, 0x00000001u), 0x00000000u);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
+    test_efsmax();
     return failures;
 }

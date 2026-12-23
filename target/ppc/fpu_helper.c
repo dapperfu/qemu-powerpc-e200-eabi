@@ -1170,6 +1170,50 @@ HELPER_SPE_SINGLE_ARITH(fsmul);
 /* efsdiv */
 HELPER_SPE_SINGLE_ARITH(fsdiv);
 
+/*
+ * efsmax and efsmin (e200z4RM 6.3): Infinity, NaN and denormal operands
+ * compare by their sign, exponent and fraction as if normal. A NaN loses
+ * to a number; a selected Infinity or NaN gives pmax or nmax and a
+ * selected denormal a zero of its sign. SPEFSCR[FINV] is not raised, as
+ * for the other scalar SPE operations here.
+ */
+static bool efs_is_nan(uint32_t v)
+{
+    return (v & 0x7f800000) == 0x7f800000 && (v & 0x007fffff);
+}
+
+/* Sign and magnitude as a signed integer; -0 orders below +0 */
+static int32_t efs_order(uint32_t v)
+{
+    return v & 0x80000000 ? -(int32_t)(v & 0x7fffffff) - 1 : (int32_t)v;
+}
+
+static uint32_t efs_minmax_result(uint32_t v)
+{
+    uint32_t sign = v & 0x80000000;
+
+    switch (v & 0x7f800000) {
+    case 0x7f800000:
+        return sign | 0x7f7fffff;
+    case 0:
+        return sign;
+    default:
+        return v;
+    }
+}
+
+uint32_t HELPER(efsmax)(CPUPPCState *env, uint32_t a, uint32_t b)
+{
+    uint32_t r;
+
+    if (efs_is_nan(a) != efs_is_nan(b)) {
+        r = efs_is_nan(a) ? b : a;
+    } else {
+        r = efs_order(a) < efs_order(b) ? b : a;
+    }
+    return efs_minmax_result(r);
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \
