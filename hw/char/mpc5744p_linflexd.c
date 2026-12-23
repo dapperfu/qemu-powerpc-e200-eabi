@@ -1173,10 +1173,16 @@ static void linflexd_write_lincr1(MPC5744PLinFlexDState *s, uint32_t nv)
     uint32_t old = s->lincr1;
 
     nv &= LINCR1_MODE_BITS | LINCR1_CONFIG;
-    if (!was_init) {
+    /*
+     * 52.4.1: the configuration bits are "read-only in Normal mode". From
+     * Sleep they are taken, so the NXP sequence that leaves Sleep and
+     * enters Initialization in one write (0x00000311) configures the
+     * module as it does on the chip.
+     */
+    if (was_normal) {
         if ((nv ^ old) & LINCR1_CONFIG) {
             qemu_log_mask(LOG_GUEST_ERROR, "%s: LINCR1 configuration bits "
-                          "are read-only outside Initialization mode\n",
+                          "are read-only in Normal mode\n",
                           s->name);
         }
         nv = (nv & LINCR1_MODE_BITS) | (old & LINCR1_CONFIG);

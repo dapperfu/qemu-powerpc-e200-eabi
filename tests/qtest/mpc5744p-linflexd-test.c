@@ -245,6 +245,28 @@ static void test_modes(void)
     qtest_quit(qts);
 }
 
+/*
+ * 52.4.1: LINCR1 configuration is read-only in Normal mode only. The NXP
+ * examples leave Sleep and enter Initialization with one write of
+ * 0x00000311 (MME, break length, INIT); the configuration must be taken.
+ */
+static void test_lincr1_from_sleep(void)
+{
+    QTestState *qts = start();
+
+    wr(qts, LINCR1, rd(qts, LINCR1) | LINCR1_INIT);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 0);
+    wr(qts, LINCR1, 0x00000311);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 1);
+    g_assert_cmphex(rd(qts, LINCR1) & 0x310, ==, 0x310);
+    /* Normal mode: configuration writes are ignored */
+    wr(qts, LINCR1, 0x00000310);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 2);
+    wr(qts, LINCR1, 0x00000000);
+    g_assert_cmphex(rd(qts, LINCR1) & 0x310, ==, 0x310);
+    qtest_quit(qts);
+}
+
 /* UARTCR: UART first, then the rest, and only in Initialization mode */
 static void test_uartcr_rules(void)
 {
@@ -834,6 +856,8 @@ int main(int argc, char **argv)
 
     qtest_add_func("/mpc5744p-linflexd/reset-values", test_reset_values);
     qtest_add_func("/mpc5744p-linflexd/modes", test_modes);
+    qtest_add_func("/mpc5744p-linflexd/lincr1-from-sleep",
+                   test_lincr1_from_sleep);
     qtest_add_func("/mpc5744p-linflexd/uartcr-rules", test_uartcr_rules);
     qtest_add_func("/mpc5744p-linflexd/transmit", test_transmit);
     qtest_add_func("/mpc5744p-linflexd/transmit-four", test_transmit_four);
