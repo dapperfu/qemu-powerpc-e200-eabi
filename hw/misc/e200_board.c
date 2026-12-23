@@ -296,18 +296,6 @@ int e200_board_pad_line(E200BoardState *s, int pad)
     return -1;
 }
 
-static int line_net(E200BoardState *s, int line)
-{
-    int i;
-
-    for (i = 0; i < num_nets(s); i++) {
-        if (s->desc->nets[i].pad >= 0 && line-- == 0) {
-            return i;
-        }
-    }
-    g_assert_not_reached();
-}
-
 /* The position @name names among the jumper's positions, or -1 */
 static int jumper_position(const E200BoardJumper *j, const char *name)
 {
@@ -677,7 +665,7 @@ static gint cmp_int(gconstpointer a, gconstpointer b)
     return *(const int *)a - *(const int *)b;
 }
 
-static void update_analog(E200BoardState *s)
+static void update_analog(E200BoardState *s, bool all)
 {
     int i;
 
@@ -687,6 +675,10 @@ static void update_analog(E200BoardState *s)
         int64_t uv = s->uv[a->net], ref = s->rail_uv[a->vref];
         uint64_t max = (1ull << a->bits) - 1, code = 0;
 
+        if (!all && !s->hit[s->node[a->net]]) {
+            continue;
+        }
+
         if (uv > 0 && ref > 0) {
             code = MIN((uint64_t)uv * (max + 1) / ref, max);
         }
@@ -695,14 +687,16 @@ static void update_analog(E200BoardState *s)
 }
 
 /*
- * Resolve every node and tell the pads, the analog inputs and the
- * observers. A pad that hears a new level can change what it drives at
- * once; that asks for another pass instead of nesting.
+ * Resolve the dirty nodes (every node after dirty_all) and tell the pads,
+ * the analog inputs and the observers. A pad that hears a new level can
+ * change what it drives at once; that marks its node and asks for another
+ * pass instead of nesting. A pad drive changes only its own node, so a
+ * FlexPWM edge resolves one node, not the board.
  */
-static void resolve(E200BoardState *s)
+static void resolve_dirty(E200BoardState *s)
 {
     const E200BoardDesc *d = s->desc;
-    int i, net, line;
+    int i, net;
 
     if (s->resolving) {
         s->resolve_again = true;
@@ -711,16 +705,20 @@ static void resolve(E200BoardState *s)
     s->resolving = true;
     do {
         g_autoptr(GArray) changed = g_array_new(false, false, sizeof(int));
+        bool all = s->dirty_all;
 
+        s->dirty_all = false;
         s->resolve_again = false;
         for (net = 0; net < num_nets(s); net++) {
             E200BoardValue v;
             int64_t uv;
             bool cont;
 
-            if (s->node[net] != net) {
+            if (s->node[net] != net || !(all || s->dirty[net])) {
                 continue;
             }
+            s->dirty[net] = false;
+            s->hit[net] = true;
             resolve_node(s, net, &v, &uv, &cont);
             for (i = net; i < num_nets(s); i++) {
                 if (s->node[i] != net) {
@@ -737,10 +735,14 @@ static void resolve(E200BoardState *s)
         }
         for (i = 0; i < d->num_leds; i++) {
             const E200BoardLed *l = &d->leds[i];
-            bool lit = s->rail_uv[l->supply] > 0 &&
+            bool lit;
+
+            if (!all && !s->hit[s->node[l->net]]) {
+                continue;   /* supplies change only with a full pass */
+            }
+            lit = s->rail_uv[l->supply] > 0 &&
                 s->value[l->net] == (l->active_low ? E200_BOARD_LOW :
                                      E200_BOARD_HIGH);
-
             /* A LED can change with its supply alone */
             if (lit != s->led_lit[i]) {
                 int led_net = l->net;
@@ -749,7 +751,7 @@ static void resolve(E200BoardState *s)
                 g_array_append_val(changed, led_net);
             }
         }
-        update_analog(s);
+        update_analog(s, all);
         g_array_sort(changed, cmp_int);
         for (i = 0; i < changed->len; i++) {
             net = g_array_index(changed, int, i);
@@ -760,11 +762,10 @@ static void resolve(E200BoardState *s)
                    s->cause_pad,
                    d->nets[net].pad >= 0 ? s->pad_drive[net] : 0);
         }
-        line = 0;
         for (net = 0; net < num_nets(s); net++) {
-            int level;
+            int level, line = s->net_line[net];
 
-            if (d->nets[net].pad < 0) {
+            if (line < 0 || !(all || s->hit[s->node[net]])) {
                 continue;
             }
             if (s->fault[net] == E200_BOARD_FAULT_OPEN) {
@@ -781,10 +782,17 @@ static void resolve(E200BoardState *s)
                 s->pad_in_level[line] = level;
                 qemu_set_irq(s->pad_in[line], level);
             }
-            line++;
         }
-    } while (s->resolve_again);
+        memset(s->hit, 0, num_nets(s) * sizeof(*s->hit));
+    } while (s->resolve_again || s->dirty_all);
     s->resolving = false;
+}
+
+/* Resolve every node */
+static void resolve(E200BoardState *s)
+{
+    s->dirty_all = true;
+    resolve_dirty(s);
 }
 
 static void with_cause(E200BoardState *s, E200BoardCause cause, int pad)
@@ -797,11 +805,14 @@ static void with_cause(E200BoardState *s, E200BoardCause cause, int pad)
 static void board_pad_drive(void *opaque, int line, int drive)
 {
     E200BoardState *s = opaque;
-    int net = line_net(s, line);
+    int net = s->line_to_net[line];
 
     if (s->pad_drive[net] != drive) {
         s->pad_drive[net] = drive;
-        with_cause(s, E200_BOARD_CAUSE_PAD, s->desc->nets[net].pad);
+        s->cause = E200_BOARD_CAUSE_PAD;
+        s->cause_pad = s->desc->nets[net].pad;
+        s->dirty[s->node[net]] = true;
+        resolve_dirty(s);
     }
 }
 
@@ -1033,7 +1044,15 @@ void e200_board_set_desc(E200BoardState *s, const E200BoardDesc *desc,
     s->uv = g_new(int64_t, n);
     s->contention = g_new0(bool, n);
     s->led_lit = g_new0(bool, MAX(desc->num_leds, 1));
+    s->dirty = g_new0(bool, n);
+    s->hit = g_new0(bool, n);
+    s->net_line = g_new(int, n);
+    s->line_to_net = g_new(int, MAX(n, 1));
     for (i = 0; i < n; i++) {
+        s->net_line[i] = desc->nets[i].pad >= 0 ? pads : -1;
+        if (desc->nets[i].pad >= 0) {
+            s->line_to_net[pads] = i;
+        }
         /* A rail of 0 mV other than ground is a supply nothing feeds */
         s->rail_uv[i] = desc->nets[i].mv > 0 ? desc->nets[i].mv * 1000 :
             !strcmp(desc->nets[i].name, "GND") ? 0 : -1;

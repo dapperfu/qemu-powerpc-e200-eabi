@@ -283,6 +283,11 @@ struct E200BoardState {
     int num_observers;
     bool resolving;
     bool resolve_again;
+    bool dirty_all;         /* resolve every node at the next pass */
+    bool *dirty;            /* by node root: resolve it at the next pass */
+    bool *hit;              /* by node root: resolved in this pass */
+    int *net_line;          /* by net: its pad line, or -1 */
+    int *line_to_net;       /* by pad line: its net */
     E200BoardCause cause;
     int cause_pad;
 };
