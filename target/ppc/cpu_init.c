@@ -8051,6 +8051,16 @@ static int ppc_cpu_mmu_index(CPUState *cs, bool ifetch)
 #ifndef CONFIG_USER_ONLY
 static bool ppc_cpu_has_work(CPUState *cs)
 {
+    CPUPPCState *env = cpu_env(cs);
+
+    /*
+     * e200 fork: a core in wait or in a MSR[WE] power-down state wakes
+     * on any interrupt request, masked or not, and goes on with the next
+     * instruction; a masked one is taken when software unmasks it.
+     */
+    if (env->flags & POWERPC_FLAG_E200) {
+        return env->pending_interrupts != 0;
+    }
     return cpu_test_interrupt(cs, CPU_INTERRUPT_HARD);
 }
 #endif /* !CONFIG_USER_ONLY */

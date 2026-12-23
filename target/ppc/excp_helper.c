@@ -2352,6 +2352,14 @@ void ppc_maybe_interrupt(CPUPPCState *env)
         cpu_interrupt(cs, CPU_INTERRUPT_HARD);
     } else {
         cpu_reset_interrupt(cs, CPU_INTERRUPT_HARD);
+        /*
+         * e200 fork: a masked interrupt still ends wait or a power-down
+         * state (ppc_cpu_has_work); wake the vCPU so that it sees it.
+         */
+        if ((env->flags & POWERPC_FLAG_E200) && cs->halted &&
+            env->pending_interrupts) {
+            qemu_cpu_kick(cs);
+        }
     }
 }
 
