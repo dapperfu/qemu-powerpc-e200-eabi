@@ -128,9 +128,13 @@
 #include "mpc5744p_pinmux.c.inc"
 #include "mpc5748g_pinmux.c.inc"
 
+/*
+ * The pad loops ask for the class for every pad of every update; a
+ * checked QOM cast each time cost more than the loops themselves.
+ */
 static MPC57xxSIUL2Class *siul2_class(MPC57xxSIUL2State *s)
 {
-    return MPC57XX_SIUL2_GET_CLASS(s);
+    return s->cls;
 }
 
 static unsigned siul2_num_pads(MPC57xxSIUL2State *s)
@@ -874,11 +878,12 @@ static void siul2_reset_hold(Object *obj, ResetType type)
 static void siul2_init(Object *obj)
 {
     MPC57xxSIUL2State *s = MPC57XX_SIUL2(obj);
-    MPC57xxSIUL2Class *c = siul2_class(s);
+    MPC57xxSIUL2Class *c = MPC57XX_SIUL2_GET_CLASS(s);
     SysBusDevice *sbd = SYS_BUS_DEVICE(obj);
     DeviceState *dev = DEVICE(obj);
     int i;
 
+    s->cls = c;
     memory_region_init_io(&s->mmio, obj, &siul2_ops, s,
                           object_get_typename(obj), MPC57XX_SIUL2_MMIO_SIZE);
     sysbus_init_mmio(sbd, &s->mmio);

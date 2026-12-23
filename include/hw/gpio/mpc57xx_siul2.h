@@ -186,6 +186,7 @@ struct MPC57xxSIUL2State {
     SysBusDevice parent_obj;
 
     MemoryRegion mmio;
+    MPC57xxSIUL2Class *cls;     /* the class, cached for the pad loops */
     qemu_irq irq[MPC57XX_SIUL2_NUM_IRQS];
     qemu_irq pad_out[MPC57XX_SIUL2_MAX_PADS];
     qemu_irq pad_drive[MPC57XX_SIUL2_MAX_PADS];
