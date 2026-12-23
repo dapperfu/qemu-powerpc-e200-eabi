@@ -425,6 +425,18 @@ static void siul2_send(qemu_irq irq, uint8_t *sent, bool val)
  * its IMCR[SSS] selects, through that pad's input buffer (IBE) and
  * IMCR[INV]. IMCR[SSS] 0000, the reset value, is "Disable".
  */
+static void siul2_update_imcr(MPC57xxSIUL2State *s, unsigned i)
+{
+    MPC57xxSIUL2Class *c = siul2_class(s);
+    int p = c->imcr_pad[i][s->imcr[i] & IMCR_SSS];
+    bool in = p >= 0 && (s->mscr[p] & MSCR_IBE) && !siul2_null_state(s, p);
+    bool inv = s->imcr[i] & c->imcr_wmask & IMCR_INV;
+
+    siul2_send(s->module_in_routed[i], &s->in_routed[i], in);
+    siul2_send(s->module_in[i], &s->in_level[i],
+               in && (siul2_pdi(s, p, false) != inv));
+}
+
 static void siul2_update_modules(MPC57xxSIUL2State *s)
 {
     MPC57xxSIUL2Class *c = siul2_class(s);
@@ -444,14 +456,29 @@ static void siul2_update_modules(MPC57xxSIUL2State *s)
         siul2_send(s->module_out_routed[i], &s->out_routed[i], routed[i]);
     }
     for (i = 0; i < c->num_imcr; i++) {
-        int p = c->imcr_pad[i][s->imcr[i] & IMCR_SSS];
-        bool in = p >= 0 && (s->mscr[p] & MSCR_IBE) &&
-                  !siul2_null_state(s, p);
-        bool inv = s->imcr[i] & c->imcr_wmask & IMCR_INV;
+        siul2_update_imcr(s, i);
+    }
+}
 
-        siul2_send(s->module_in_routed[i], &s->in_routed[i], in);
-        siul2_send(s->module_in[i], &s->in_level[i],
-                   in && (siul2_pdi(s, p, false) != inv));
+static void siul2_update_drive(MPC57xxSIUL2State *s, unsigned pad)
+{
+    uint8_t drive = siul2_drive(s, pad);
+
+    if (drive != s->drive[pad]) {
+        s->drive[pad] = drive;
+        qemu_set_irq(s->pad_drive[pad], drive);
+    }
+}
+
+static void siul2_update_level(MPC57xxSIUL2State *s, unsigned pad)
+{
+    uint8_t level = siul2_level(s, pad);
+
+    if (level != s->level[pad]) {
+        s->level[pad] = level;
+        trace_mpc57xx_siul2_pad('A' + pad / 16, pad % 16, level);
+        qemu_set_irq(s->pad_out[pad],
+                     level == MPC57XX_SIUL2_LEVEL_UNDEFINED ? 0 : level);
     }
 }
 
@@ -460,40 +487,56 @@ static void siul2_update_modules(MPC57xxSIUL2State *s)
  * to date. Telling the board what a pad drives can make the board give a
  * new level back at once, through pad-in, and a module told of a new
  * input can give a new output: either only asks for another pass.
+ *
+ * A register write or a reset can change any pad and any routing, and
+ * sets dirty_all for a pass over everything. A new level from the board,
+ * a new module output or a GPDO write changes only what the pads it
+ * marks in dirty drive, and the inputs of the IMCRs that can select
+ * them: a PWM or a toggling pin then costs a few pads, not the chip.
  */
-static void siul2_update(MPC57xxSIUL2State *s, bool detect_edges)
+static void siul2_run_update(MPC57xxSIUL2State *s, bool detect_edges)
 {
+    MPC57xxSIUL2Class *c = siul2_class(s);
     unsigned pad, n = siul2_num_pads(s);
+    DECLARE_BITMAP(todo, MPC57XX_SIUL2_MAX_PADS);
     uint32_t req;
+    unsigned i;
 
     if (s->updating) {
-        s->update_again = true;
         return;
     }
     s->updating = true;
-    do {
-        s->update_again = false;
-        for (pad = 0; pad < n; pad++) {
-            uint8_t drive = siul2_drive(s, pad);
-
-            if (drive != s->drive[pad]) {
-                s->drive[pad] = drive;
-                qemu_set_irq(s->pad_drive[pad], drive);
+    while (s->dirty_all || !bitmap_empty(s->dirty, n)) {
+        if (s->dirty_all) {
+            s->dirty_all = false;
+            bitmap_zero(s->dirty, n);
+            for (pad = 0; pad < n; pad++) {
+                siul2_update_drive(s, pad);
+            }
+            for (pad = 0; pad < n; pad++) {
+                siul2_update_level(s, pad);
+            }
+            siul2_update_modules(s);
+            continue;
+        }
+        bitmap_copy(todo, s->dirty, n);
+        bitmap_zero(s->dirty, n);
+        for (pad = find_first_bit(todo, n); pad < n;
+             pad = find_next_bit(todo, n, pad + 1)) {
+            siul2_update_drive(s, pad);
+        }
+        for (pad = find_first_bit(todo, n); pad < n;
+             pad = find_next_bit(todo, n, pad + 1)) {
+            siul2_update_level(s, pad);
+        }
+        for (pad = find_first_bit(todo, n); pad < n;
+             pad = find_next_bit(todo, n, pad + 1)) {
+            for (i = c->pad_imcr_start[pad]; i < c->pad_imcr_start[pad + 1];
+                 i++) {
+                siul2_update_imcr(s, c->pad_imcr[i]);
             }
         }
-        for (pad = 0; pad < n; pad++) {
-            uint8_t level = siul2_level(s, pad);
-
-            if (level != s->level[pad]) {
-                s->level[pad] = level;
-                trace_mpc57xx_siul2_pad('A' + pad / 16, pad % 16, level);
-                qemu_set_irq(s->pad_out[pad],
-                             level == MPC57XX_SIUL2_LEVEL_UNDEFINED ? 0 :
-                             level);
-            }
-        }
-        siul2_update_modules(s);
-    } while (s->update_again);
+    }
     s->updating = false;
 
     req = siul2_req_inputs(s);
@@ -510,6 +553,12 @@ static void siul2_update(MPC57xxSIUL2State *s, bool detect_edges)
     siul2_update_irqs(s);
 }
 
+static void siul2_update(MPC57xxSIUL2State *s, bool detect_edges)
+{
+    s->dirty_all = true;
+    siul2_run_update(s, detect_edges);
+}
+
 static void siul2_pad_in(void *opaque, int pad, int level)
 {
     MPC57xxSIUL2State *s = opaque;
@@ -521,7 +570,8 @@ static void siul2_pad_in(void *opaque, int pad, int level)
     } else {
         s->ext[pad] = level ? EXT_HIGH : EXT_LOW;
     }
-    siul2_update(s, true);
+    set_bit(pad, s->dirty);
+    siul2_run_update(s, true);
 }
 
 static void siul2_module_out_in(void *opaque, int n, int level)
@@ -530,9 +580,16 @@ static void siul2_module_out_in(void *opaque, int n, int level)
     uint8_t v = level == MPC57XX_SIUL2_MODULE_HIZ ? MPC57XX_SIUL2_MODULE_HIZ :
                 !!level;
 
+    MPC57xxSIUL2Class *c = siul2_class(s);
+    unsigned i;
+
     if (s->module_level[n] != v) {
         s->module_level[n] = v;
-        siul2_update(s, true);
+        for (i = c->module_pad_start[n]; i < c->module_pad_start[n + 1];
+             i++) {
+            set_bit(c->module_pad[i], s->dirty);
+        }
+        siul2_run_update(s, true);
     }
 }
 
@@ -597,10 +654,14 @@ static void siul2_data_write(MPC57xxSIUL2State *s, hwaddr addr, uint8_t val)
         if (pad < n) {
             s->pdo[pad / 8] = deposit32(s->pdo[pad / 8], 7 - pad % 8, 1,
                                         val & 1);
+            set_bit(pad, s->dirty);
         }
     } else if (siul2_in(s, addr, A_PGPDO, 2, siul2_class(s)->num_ports)) {
         idx = addr - A_PGPDO;
         s->pdo[idx] = val & siul2_pdo_mask(s, idx);
+        for (pad = idx * 8; pad < MIN(idx * 8 + 8, n); pad++) {
+            set_bit(pad, s->dirty);
+        }
     }
     /* GPDI and PGPDI are read-only */
 }
@@ -822,8 +883,9 @@ static MemTxResult siul2_write(void *opaque, hwaddr addr, uint64_t data,
     } else {
         siul2_reg_write(s, reg, data << shift,
                         MAKE_64BIT_MASK(shift, size * 8));
+        s->dirty_all = true;
     }
-    siul2_update(s, true);
+    siul2_run_update(s, true);
     return MEMTX_OK;
 }
 
@@ -979,6 +1041,53 @@ static bool siul2_is_module_output(const MPC57xxPadFunction *f)
            !g_str_has_prefix(f->module, "SIUL2");
 }
 
+/*
+ * Invert @num rows of 16 entries, each the index of a target or -1, into
+ * lists of the rows that name each of @num_targets targets: the rows of
+ * target t are list[start[t]] up to start[t + 1]. A row that names a
+ * target with several SSS values is listed once.
+ */
+static uint16_t *siul2_invert(const int16_t (*rows)[16], unsigned num,
+                              uint16_t *start, unsigned num_targets)
+{
+    g_autofree uint16_t *fill = g_new0(uint16_t, num_targets);
+    uint16_t *list = NULL;
+    unsigned r, t, k, j;
+
+    memset(start, 0, (num_targets + 1) * sizeof(*start));
+    for (k = 0; k < 2; k++) {
+        for (r = 0; r < num; r++) {
+            for (j = 0; j < 16; j++) {
+                int v = rows[r][j];
+                unsigned prev;
+
+                if (v < 0) {
+                    continue;
+                }
+                for (prev = 0; prev < j && rows[r][prev] != v; prev++) {
+                    /* the first SSS that names v counts */
+                }
+                if (prev < j) {
+                    continue;
+                }
+                assert(v < num_targets);
+                if (k == 0) {
+                    start[v + 1]++;
+                } else {
+                    list[start[v] + fill[v]++] = r;
+                }
+            }
+        }
+        if (k == 0) {
+            for (t = 0; t < num_targets; t++) {
+                start[t + 1] += start[t];
+            }
+            list = g_new(uint16_t, MAX(start[num_targets], 1));
+        }
+    }
+    return list;
+}
+
 /* Index the chip's pin table */
 static void siul2_class_tables(MPC57xxSIUL2Class *c)
 {
@@ -1018,6 +1127,10 @@ static void siul2_class_tables(MPC57xxSIUL2Class *c)
             c->imcr_pad[f->imcr - c->imcr_first][f->sss] = f->mscr;
         }
     }
+    c->pad_imcr = siul2_invert(c->imcr_pad, c->num_imcr,
+                               c->pad_imcr_start, c->num_pads);
+    c->module_pad = siul2_invert(c->pad_module_out, c->num_pads,
+                                 c->module_pad_start, c->num_module_out);
 }
 
 static void mpc5744p_siul2_class_init(ObjectClass *klass, const void *data)

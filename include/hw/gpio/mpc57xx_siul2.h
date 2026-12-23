@@ -12,6 +12,7 @@
 #define HW_GPIO_MPC57XX_SIUL2_H
 
 #include "hw/core/sysbus.h"
+#include "qemu/bitmap.h"
 #include "qom/object.h"
 
 #define TYPE_MPC57XX_SIUL2  "mpc57xx-siul2"
@@ -180,6 +181,16 @@ struct MPC57xxSIUL2Class {
     int16_t pad_module_out[MPC57XX_SIUL2_MAX_PADS][16];
     /* The pad that IMCR[SSS] selects, or -1; indexed from imcr_first */
     int16_t imcr_pad[MPC57XX_SIUL2_MAX_IMCR][16];
+    /*
+     * The reverse of the two above, for the updates of one pad: the
+     * IMCRs (from imcr_first) that can select pad p are
+     * pad_imcr[pad_imcr_start[p]] up to pad_imcr_start[p + 1], and the
+     * pads that can take module output m are listed in the same way
+     */
+    uint16_t pad_imcr_start[MPC57XX_SIUL2_MAX_PADS + 1];
+    uint16_t *pad_imcr;
+    uint16_t module_pad_start[MPC57XX_SIUL2_MAX_MODULE_OUT + 1];
+    uint16_t *module_pad;
 };
 
 struct MPC57xxSIUL2State {
@@ -229,7 +240,9 @@ struct MPC57xxSIUL2State {
     uint8_t in_routed[MPC57XX_SIUL2_MAX_IMCR];
 
     bool updating;
-    bool update_again;
+    /* What the next pass of siul2_update has to bring up to date */
+    bool dirty_all;
+    DECLARE_BITMAP(dirty, MPC57XX_SIUL2_MAX_PADS);
     void (*undefined_read)(void *opaque, unsigned pad);
     void *undefined_read_opaque;
 };
