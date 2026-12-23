@@ -35,6 +35,14 @@ static uint32_t efsmax(uint32_t a, uint32_t b)
     return r;
 }
 
+static uint32_t efsmin(uint32_t a, uint32_t b)
+{
+    uint32_t r;
+
+    __asm__ volatile("efsmin %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+    return r;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -63,9 +71,21 @@ static void test_efsmax(void)
     test_end();
 }
 
+static void test_efsmin(void)
+{
+    test_begin("efsmin");
+    /* 1.0f; -0 under +0; -Infinity gives nmax */
+    CHECK_EQ(efsmin(0x3f800000u, 0x40000000u), 0x3f800000u);
+    CHECK_EQ(efsmin(0x00000000u, 0x80000000u), 0x80000000u);
+    CHECK_EQ(efsmin(0xff800000u, 0x3f800000u), 0xff7fffffu);
+    CHECK_EQ(efsmin(0x3f800000u, 0x7fc00000u), 0x3f800000u);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
     test_efsmax();
+    test_efsmin();
     return failures;
 }

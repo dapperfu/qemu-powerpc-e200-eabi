@@ -1214,6 +1214,18 @@ uint32_t HELPER(efsmax)(CPUPPCState *env, uint32_t a, uint32_t b)
     return efs_minmax_result(r);
 }
 
+uint32_t HELPER(efsmin)(CPUPPCState *env, uint32_t a, uint32_t b)
+{
+    uint32_t r;
+
+    if (efs_is_nan(a) != efs_is_nan(b)) {
+        r = efs_is_nan(a) ? b : a;
+    } else {
+        r = efs_order(a) < efs_order(b) ? a : b;
+    }
+    return efs_minmax_result(r);
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \
