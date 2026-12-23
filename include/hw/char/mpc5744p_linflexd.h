@@ -42,8 +42,9 @@ enum {
 #define MPC5744P_LINFLEXD_RXD_ROUTED    "rxd-routed"
 
 /*
- * The DMA requests of the UART (52.3.5.7, 52.3.5.8), for the DMAMUX.
- * They need UART FIFO mode, which is not modelled: both stay low.
+ * The DMA requests (52.3.5), for the DMAMUX: levels, high while the UART
+ * Tx FIFO has room or the Rx FIFO has data, and in LIN mode while the
+ * Tx or Rx DMA state machine of Figures 52-22 to 52-28 waits for the DMA.
  */
 #define MPC5744P_LINFLEXD_DMA_TX        "dma-tx"
 #define MPC5744P_LINFLEXD_DMA_RX        "dma-rx"
@@ -63,6 +64,8 @@ struct MPC5744PLinFlexDState {
     QEMUTimer *rx_timer;        /* paces LIN reception */
     QEMUTimer *tx_timer;        /* the end of a LIN transmission */
     QEMUTimer *timeout_timer;   /* LIN header and response timeout */
+    QEMUTimer *uart_tx_timer;   /* the end of a UART character */
+    QEMUTimer *cto_timer;       /* UARTCTO reaching UARTPTO */
 
     /* Properties */
     uint32_t clock_hz;
@@ -102,6 +105,31 @@ struct MPC5744PLinFlexDState {
     uint8_t lin_data[8];
     bool lin_tx;        /* sending the response; lin_state is LINS_DATA */
     int64_t rx_next;    /* when the next byte may be taken */
+
+    /* UART transmitter: bytes still to go, from the buffer or Tx FIFO */
+    uint8_t tx_queue[4];
+    uint32_t tx_count;
+    bool tx_busy;       /* a character is on the line */
+    bool tx_frame;      /* buffer mode: DTF when the queue has gone */
+    /* UART receiver: the bytes of a character, and the Rx FIFO */
+    uint8_t rx_char[2];
+    uint32_t rx_char_n;
+    uint8_t rx_fifo[4];
+    uint32_t rx_fifo_count;
+    /* UART timeout counter (UARTCTO) */
+    bool cto_running;
+    int64_t cto_base;   /* when it last started from zero */
+    uint32_t rx_frames; /* characters since then, for UARTCR[NEF] */
+
+    /* LIN: frames longer than eight bytes, and the DMA state machines */
+    uint32_t lin_done;  /* data bytes already sent or handed over */
+    uint32_t lin_sum;   /* the checksum so far */
+    bool lin_wait;      /* waiting for software or DMA: DBEF or DBFF */
+    uint32_t lin_rdc;   /* LINSR[RDC] */
+    bool autosync;      /* LINSR[AUTOSYNC_COMP] */
+    bool lin_discard;   /* DMA frame with DDRQ: the response is dropped */
+    bool dma_ddrq;      /* LINCR2[DDRQ] as the DMA wrote it */
+    bool dma_rx_token;  /* Figure 52-22 Token_DMA_Rx */
 };
 
 #endif

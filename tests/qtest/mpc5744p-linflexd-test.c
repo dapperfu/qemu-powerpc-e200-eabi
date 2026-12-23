@@ -20,6 +20,7 @@
 #include "libqtest.h"
 #include "mpc5744p-clocks.h"
 #include "qobject/qdict.h"
+#include "qemu/bswap.h"
 
 #define LINFLEXD0   0xFBE84000      /* serial0: OpenSDA on Rev. E1 */
 #define LINFLEXD1   0xFFE90000
@@ -178,10 +179,22 @@ static void uart_init(QTestState *qts, uint32_t uartcr, uint32_t lincr1)
     g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 2);
 }
 
+/*
+ * Characters take their bit times on the virtual clock (52.3.4.7,
+ * 52.3.4.8). With the reset clocks HALFSYS_CLK is the 16 MHz IRC / 2,
+ * so uart_init's LINIBRR = 52 gives about 9600 baud and 1.04 ms per
+ * character: five milliseconds let a frame of up to four bytes go.
+ */
+static void settle(QTestState *qts)
+{
+    qtest_clock_step(qts, 5000000);
+}
+
 static void wait_flag(QTestState *qts, uint32_t reg, uint32_t flag)
 {
     /* The meson harness times out a hung test */
     while (!(rd(qts, reg) & flag)) {
+        qtest_clock_step(qts, 100000);
         g_usleep(1000);
     }
 }
@@ -308,6 +321,8 @@ static void test_transmit(void)
     qtest_writeb(qts, DUT + BDRL + 3, 'A');
     g_assert_cmpint(recv(sock_fd, buf, 1, 0), ==, 1);
     g_assert_cmpint(buf[0], ==, 'A');
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, 0);
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, UARTSR_DTF);
     g_assert_false(qtest_get_irq(qts, IRQ_TX));
 
@@ -318,6 +333,7 @@ static void test_transmit(void)
     qtest_writeb(qts, DUT + BDRL + 3, 'B');
     g_assert_cmpint(recv(sock_fd, buf, 1, 0), ==, 1);
     g_assert_cmpint(buf[0], ==, 'B');
+    settle(qts);
     g_assert_true(qtest_get_irq(qts, IRQ_TX));
     wr(qts, UARTSR, UARTSR_DTF);
     g_assert_false(qtest_get_irq(qts, IRQ_TX));
@@ -347,18 +363,22 @@ static void test_pins(void)
     /* Not routed: the frame goes out of the UART but reaches no pin */
     g_assert_cmpint(pad_drive(qts, PAD_TXD) & DRIVE_MODULE, ==, 0);
     qtest_writeb(qts, DUT + BDRL + 3, 'A');
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, UARTSR_DTF);
     wr(qts, UARTSR, UARTSR_DTF);
     g_assert_cmpint(send(sock_fd, "z", 1, 0), ==, 1);
     g_usleep(50 * 1000);
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DRF, ==, 0);
 
     /* TXD on PB2: the pad shows the idle (recessive) high of TXD */
     mux(qts, true, false);
     g_assert_cmphex(pad_drive(qts, PAD_TXD), ==, DRIVE_MODULE | DRIVE_HIGH);
+    wr(qts, UARTSR, UARTSR_DTF);
     qtest_writeb(qts, DUT + BDRL + 3, 'B');
     g_assert_cmpint(recv(sock_fd, buf, 1, 0), ==, 1);
     g_assert_cmpint(buf[0], ==, 'B');
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DRF, ==, 0);
 
     /* RXD from PB3 */
@@ -385,6 +405,7 @@ static void test_transmit_four(void)
 
     uart_init(qts, UARTCR_8N1_TXRX | UARTCR_TDFL(4), 0);
     wr(qts, BDRL, 0x44434241);
+    settle(qts);
     while (n < 4) {
         int r = recv(sock_fd, buf + n, 4 - n, 0);
 
@@ -392,6 +413,7 @@ static void test_transmit_four(void)
         n += r;
     }
     g_assert_cmpmem(buf, 4, "ABCD", 4);
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, UARTSR_DTF);
     close(sock_fd);
     qtest_quit(qts);
@@ -415,6 +437,7 @@ static void test_receive(void)
 
     /* The next byte waits while DRF is set */
     g_usleep(50 * 1000);
+    settle(qts);
     g_assert_cmphex(rd(qts, BDRM) & 0xff, ==, 'x');
 
     /*
@@ -471,6 +494,7 @@ static void test_loopback(void)
 
     uart_init(qts, UARTCR_8N1_TXRX, LINCR1_LBKM);
     qtest_writeb(qts, DUT + BDRL + 3, 0x5A);
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & (UARTSR_DTF | UARTSR_DRF), ==,
                     UARTSR_DTF | UARTSR_DRF);
     g_assert_cmphex(rd(qts, BDRM) & 0xff, ==, 0x5A);
@@ -484,6 +508,7 @@ static void test_init_clears_flags(void)
 
     uart_init(qts, UARTCR_8N1_TXRX, LINCR1_LBKM);
     qtest_writeb(qts, DUT + BDRL + 3, 0x33);
+    settle(qts);
     g_assert_cmphex(rd(qts, UARTSR) & 0x206, ==, 0x206);
     wr(qts, LINCR1, rd(qts, LINCR1) | LINCR1_INIT);
     g_assert_cmphex(rd(qts, UARTSR) & 0x206, ==, 0);
@@ -807,6 +832,370 @@ static void test_lin_bit_error(void)
 }
 
 /* The RXI, TXI and ERR vectors of both instances (MPC5744PRM Table 7-16) */
+
+/*
+ * UART FIFO mode and DMA (52.3.4.7, 52.3.5.7, 52.3.5.8, 52.4.5, 52.4.6)
+ */
+#define UARTCR_TFBM     0x00000100
+#define UARTCR_RFBM     0x00000200
+#define UARTCR_TFC(v)   (((v) >> 13) & 7)
+#define UARTCR_RFC(v)   (((v) >> 10) & 7)
+#define UARTCR_DTU      0x00080000
+#define UARTSR_TFF      0x00000002
+#define UARTSR_RFE      0x00000004
+#define UARTSR_TO       0x00000008
+#define UARTSR_RFNE     0x00000010
+#define UARTSR_WUF      0x00000020
+#define GCR_STOP        0x00000002
+#define GCR_RDLIS       0x00000004
+#define GCR_TDLIS       0x00000008
+#define GCR_TDFBM       0x00000020
+#define LINCR1_AUTOWU   0x00001000
+#define LINCR1_LASE     0x00002000
+#define LINSR_WUF       0x00000020
+#define LINSR_DBEF      0x00000008
+#define LINSR_DBFF      0x00000010
+#define LINSR_AUTOSYNC  0x00080000
+#define LINSR_RDC(v)    (((v) >> 16) & 7)
+#define LINCR2_DDRQ     0x00000800
+/* 833 / 8 MHz: one bit at the reset HALFSYS_CLK with uart_init's divider */
+#define BIT_NS          104125
+
+/* uart_init, then GCR, which Initialization mode alone takes */
+static void uart_init_gcr(QTestState *qts, uint32_t uartcr, uint32_t gcr)
+{
+    uart_init(qts, uartcr, 0);
+    wr(qts, LINCR1, rd(qts, LINCR1) | LINCR1_INIT);
+    wr(qts, GCR, gcr);
+    wr(qts, LINCR1, rd(qts, LINCR1) & ~LINCR1_INIT);
+}
+
+static void recv_all(int sock_fd, uint8_t *buf, int len)
+{
+    int n = 0;
+
+    while (n < len) {
+        int r = recv(sock_fd, buf + n, len - n, 0);
+
+        g_assert_cmpint(r, >, 0);
+        n += r;
+    }
+}
+
+/* Tx FIFO: four entries, TFF and TFC, and the request while not full */
+static void test_uart_fifo_tx(void)
+{
+    int sock_fd;
+    uint8_t buf[8];
+    int i;
+    QTestState *qts = start_with_serial(&sock_fd);
+
+    qtest_irq_intercept_out_named(qts, DUT_PATH, "dma-tx");
+    uart_init(qts, UARTCR_8N1_TXRX | UARTCR_TFBM, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+    wr(qts, DMATXE, 1);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* The first character goes to the line at once, four wait */
+    for (i = 0; i < 5; i++) {
+        qtest_writeb(qts, DUT + BDRL + 3, '1' + i);
+    }
+    g_assert_cmpuint(UARTCR_TFC(rd(qts, UARTCR)), ==, 4);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_TFF, ==, UARTSR_TFF);
+    g_assert_false(qtest_get_irq(qts, 0));
+    /* A write to the full FIFO is lost */
+    qtest_writeb(qts, DUT + BDRL + 3, 'x');
+    g_assert_cmpuint(UARTCR_TFC(rd(qts, UARTCR)), ==, 4);
+
+    /* One character time frees an entry */
+    qtest_clock_step(qts, 10 * BIT_NS);
+    g_assert_cmpuint(UARTCR_TFC(rd(qts, UARTCR)), ==, 3);
+    g_assert_true(qtest_get_irq(qts, 0));
+    settle(qts);
+    recv_all(sock_fd, buf, 5);
+    g_assert_cmpmem(buf, 5, "12345", 5);
+    g_assert_cmphex(rd(qts, UARTSR) & (UARTSR_TFF | UARTSR_DTF), ==, 0);
+    g_assert_cmpuint(UARTCR_TFC(rd(qts, UARTCR)), ==, 0);
+
+    /* DMATXE[0] off: no request */
+    wr(qts, DMATXE, 0);
+    g_assert_false(qtest_get_irq(qts, 0));
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/* Rx FIFO: RFE, RFNE, RFC, a read of DATA4 takes the oldest */
+static void test_uart_fifo_rx(void)
+{
+    int sock_fd;
+    QTestState *qts = start_with_serial(&sock_fd);
+
+    qtest_irq_intercept_out_named(qts, DUT_PATH, "dma-rx");
+    uart_init(qts, UARTCR_8N1_TXRX | UARTCR_RFBM, 0);
+    wr(qts, DMARXE, 1);
+    g_assert_cmphex(rd(qts, UARTSR) & (UARTSR_RFE | UARTSR_RFNE), ==,
+                    UARTSR_RFE);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    g_assert_cmpint(send(sock_fd, "abcdef", 6, 0), ==, 6);
+    while (UARTCR_RFC(rd(qts, UARTCR)) < 4) {
+        qtest_clock_step(qts, 10 * BIT_NS);
+        g_usleep(1000);
+    }
+    g_assert_cmphex(rd(qts, UARTSR) & (UARTSR_RFE | UARTSR_RFNE), ==,
+                    UARTSR_RFNE);
+    g_assert_true(qtest_get_irq(qts, 0));
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'a');
+    g_assert_cmpuint(UARTCR_RFC(rd(qts, UARTCR)), ==, 3);
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'b');
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'c');
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'd');
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_RFE, ==, UARTSR_RFE);
+    g_assert_false(qtest_get_irq(qts, 0));
+
+    /* The sender was held while the FIFO was full: nothing is lost */
+    while (UARTCR_RFC(rd(qts, UARTCR)) < 2) {
+        qtest_clock_step(qts, 10 * BIT_NS);
+        g_usleep(1000);
+    }
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'e');
+    g_assert_cmphex(qtest_readb(qts, DUT + BDRM + 3), ==, 'f');
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_BOF, ==, 0);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/* A character lasts start + 8 data + stop bits; GCR[STOP] adds one */
+static void test_uart_char_time(void)
+{
+    QTestState *qts = start();
+
+    uart_init(qts, UARTCR_8N1_TXRX, 0);
+    qtest_writeb(qts, DUT + BDRL + 3, 'A');
+    qtest_clock_step(qts, 10 * BIT_NS - 1000);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, 0);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, UARTSR_DTF);
+    qtest_quit(qts);
+
+    qts = start();
+    uart_init_gcr(qts, UARTCR_8N1_TXRX, GCR_STOP);
+    qtest_writeb(qts, DUT + BDRL + 3, 'A');
+    qtest_clock_step(qts, 11 * BIT_NS - 1000);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, 0);
+    qtest_clock_step(qts, 2000);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_DTF, ==, UARTSR_DTF);
+    qtest_quit(qts);
+}
+
+/* UARTCTO counts bit times to UARTPTO, then TO, and starts again */
+static void test_uart_timeout(void)
+{
+    QTestState *qts = start();
+
+    uart_init(qts, UARTCR_8N1_TXRX, 0);
+    wr(qts, UARTPTO, 20);
+    g_assert_cmpuint(rd(qts, UARTCTO), ==, 0);
+    qtest_clock_step(qts, 10 * BIT_NS + 1000);
+    g_assert_cmpuint(rd(qts, UARTCTO), ==, 10);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_TO, ==, 0);
+    qtest_clock_step(qts, 10 * BIT_NS);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_TO, ==, UARTSR_TO);
+    g_assert_cmpuint(rd(qts, UARTCTO), <, 2);
+    wr(qts, UARTSR, UARTSR_TO);
+
+    /* A write of UARTPTO starts the count again */
+    qtest_clock_step(qts, 15 * BIT_NS);
+    wr(qts, UARTPTO, 20);
+    qtest_clock_step(qts, 15 * BIT_NS);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_TO, ==, 0);
+
+    /* RXEN off: the counter stops at zero */
+    wr(qts, UARTCR, UARTCR_8N1_TXRX & ~0x20);
+    g_assert_cmpuint(rd(qts, UARTCTO), ==, 0);
+    qtest_clock_step(qts, 30 * BIT_NS);
+    g_assert_cmphex(rd(qts, UARTSR) & UARTSR_TO, ==, 0);
+    qtest_quit(qts);
+}
+
+/* GCR: MSB first and inverted on transmit; inverted on receive */
+static void test_uart_gcr(void)
+{
+    int sock_fd;
+    uint8_t buf[2];
+    QTestState *qts = start_with_serial(&sock_fd);
+
+    uart_init_gcr(qts, UARTCR_8N1_TXRX, GCR_TDFBM | GCR_TDLIS | GCR_RDLIS);
+    qtest_writeb(qts, DUT + BDRL + 3, 0x01);
+    recv_all(sock_fd, buf, 1);
+    g_assert_cmphex(buf[0], ==, 0x7F);          /* 0x80 inverted */
+    g_assert_cmpint(send(sock_fd, "\xf0", 1, 0), ==, 1);
+    wait_flag(qts, UARTSR, UARTSR_DRF);
+    g_assert_cmphex(rd(qts, BDRM) & 0xff, ==, 0x0F);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/*
+ * Wakeup (52.3.2.10): an edge on RX in Sleep mode sets WUF; AUTOWU also
+ * leaves Sleep mode
+ */
+static void test_wakeup(void)
+{
+    int sock_fd;
+    QTestState *qts = start_unrouted(&sock_fd);
+
+    mux(qts, true, true);
+    wr(qts, LINCR1, 0x00000082);                /* Sleep, as at reset */
+    g_assert_cmpint(send(sock_fd, "\xf0", 1, 0), ==, 1);
+    wait_flag(qts, LINSR, LINSR_WUF);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 0);
+    wr(qts, LINSR, LINSR_WUF);
+
+    wr(qts, LINCR1, 0x00000082 | LINCR1_AUTOWU);
+    g_assert_cmpint(send(sock_fd, "\xf0", 1, 0), ==, 1);
+    wait_flag(qts, LINSR, LINSR_WUF);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 2);
+    g_assert_cmphex(rd(qts, LINCR1) & LINCR1_SLEEP, ==, 0);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/* The enhanced checksum of LIN 2.x over @pid and @data */
+static uint8_t lin_checksum(uint8_t pid, const uint8_t *data, int n)
+{
+    unsigned sum = pid;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        sum += data[i];
+        if (sum > 0xff) {
+            sum -= 0xff;
+        }
+    }
+    return ~sum;
+}
+
+/*
+ * An extended frame (52.3.5.2): a master sends 12 bytes as eight from
+ * BDR, DBEF, then four more from BDR after software refills it
+ */
+static void test_lin_extended_tx(void)
+{
+    static const uint8_t hdr_35[] = { 0x00, 0x55, PID_35 };
+    static const uint8_t data[12] = "Hello World!";
+    uint8_t tail[5];
+    int sock_fd;
+    QTestState *qts = start_lin(&sock_fd, true);
+
+    lin_init(qts, LINCR1_MME | LINCR1_MBL13);
+    wr(qts, BDRL, ldl_le_p(data));
+    wr(qts, BDRM, ldl_le_p(data + 4));
+    wr(qts, BIDR, (11 << 10) | 0x200 | 0x35);   /* DFL 11, DIR TX */
+    wr(qts, LINCR2, rd(qts, LINCR2) | LINCR2_HTRQ);
+    lin_expect(sock_fd, hdr_35, sizeof(hdr_35));
+    lin_expect(sock_fd, data, 8);
+    g_assert_true(lin_run(qts, LINSR, LINSR_DBEF, 50));
+    g_assert_cmphex(rd(qts, LINSR) & LINSR_DTF, ==, 0);
+
+    wr(qts, BDRL, ldl_le_p(data + 8));
+    wr(qts, LINSR, LINSR_DBEF);
+    memcpy(tail, data + 8, 4);
+    tail[4] = lin_checksum(PID_35, data, 12);
+    lin_expect(sock_fd, tail, sizeof(tail));
+    g_assert_true(lin_run(qts, LINSR, LINSR_DTF, 50));
+    g_assert_cmphex(rd(qts, LINCFR), ==, tail[4]);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/*
+ * A master receives 10 bytes: DBFF and RMB with the first eight, and
+ * reception waits; then DRF with the last two (LINSR[RDC] = 1)
+ */
+static void test_lin_extended_rx(void)
+{
+    static const uint8_t hdr_15[] = { 0x00, 0x55, PID_15 };
+    static const uint8_t data[10] = "0123456789";
+    uint8_t resp[11];
+    int sock_fd;
+    QTestState *qts = start_lin(&sock_fd, true);
+
+    lin_init(qts, LINCR1_MME | LINCR1_MBL13);
+    wr(qts, BIDR, (9 << 10) | 0x15);            /* DFL 9, DIR RX */
+    wr(qts, LINCR2, rd(qts, LINCR2) | LINCR2_HTRQ);
+    lin_expect(sock_fd, hdr_15, sizeof(hdr_15));
+    memcpy(resp, data, 10);
+    resp[10] = lin_checksum(PID_15, data, 10);
+    lin_send(sock_fd, resp, sizeof(resp));
+    g_assert_true(lin_run(qts, LINSR, LINSR_DBFF, 50));
+    g_assert_cmphex(rd(qts, LINSR) & LINSR_RMB, ==, LINSR_RMB);
+    g_assert_cmphex(rd(qts, BDRL), ==, ldl_le_p(data));
+    g_assert_cmphex(rd(qts, BDRM), ==, ldl_le_p(data + 4));
+    g_assert_cmpuint(LINSR_RDC(rd(qts, LINSR)), ==, 7);
+    /* Held until DBFF is cleared */
+    g_assert_false(lin_run(qts, LINSR, LINSR_DRF, 20));
+
+    wr(qts, LINSR, LINSR_DBFF | LINSR_RMB);
+    g_assert_true(lin_run(qts, LINSR, LINSR_DRF, 50));
+    g_assert_cmphex(rd(qts, BDRL) & 0xffff, ==, ('9' << 8) | '8');
+    g_assert_cmpuint(LINSR_RDC(rd(qts, LINSR)), ==, 1);
+    g_assert_cmphex(rd(qts, LINESR), ==, 0);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/*
+ * Master Tx DMA (Figure 52-22, Tables 52-8 and 52-9): the request is up
+ * while the LIN state machine is idle; the TCD's writes of LINCR2, BIDR
+ * and BDR start the frame, and DTF is cleared by the state machine
+ */
+static void test_lin_dma_master(void)
+{
+    static const uint8_t hdr_35[] = { 0x00, 0x55, PID_35 };
+    int sock_fd;
+    QTestState *qts = start_lin(&sock_fd, true);
+
+    qtest_irq_intercept_out_named(qts, DUT_PATH, "dma-tx");
+    lin_init(qts, LINCR1_MME | LINCR1_MBL13);
+    g_assert_false(qtest_get_irq(qts, 0));
+    wr(qts, DMATXE, 1);
+    g_assert_true(qtest_get_irq(qts, 0));
+
+    /* The TCD's minor loop, as the eDMA would do it */
+    wr(qts, LINCR2, 0x00006000 | LINCR2_DDRQ);
+    wr(qts, BIDR, BIDR_TX8 | 0x35);
+    wr(qts, BDRL, HELLO_L);
+    g_assert_true(qtest_get_irq(qts, 0));
+    wr(qts, BDRM, HELLO_M);
+    g_assert_false(qtest_get_irq(qts, 0));
+    lin_expect(sock_fd, hdr_35, sizeof(hdr_35));
+    lin_expect(sock_fd, hello_35, sizeof(hello_35));
+
+    qtest_clock_step(qts, 130 * 96000);
+    g_assert_cmphex(rd(qts, LINSR) & LINSR_DTF, ==, 0);
+    g_assert_cmpuint(LINSR_LINS(rd(qts, LINSR)), ==, 2);
+    g_assert_true(qtest_get_irq(qts, 0));
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
+/* LINCR1[LASE]: AUTOSYNC_COMP after the sync field of a header */
+static void test_lin_autosync(void)
+{
+    int sock_fd;
+    QTestState *qts = start_lin(&sock_fd, true);
+
+    lin_init(qts, LINCR1_BF | LINCR1_MBL13 | LINCR1_LASE);
+    g_assert_cmphex(rd(qts, LINSR) & LINSR_AUTOSYNC, ==, 0);
+    lin_send_header(sock_fd, PID_35);
+    g_assert_true(lin_run(qts, LINSR, LINSR_HRF, 50));
+    g_assert_cmphex(rd(qts, LINSR) & LINSR_AUTOSYNC, ==, LINSR_AUTOSYNC);
+    g_assert_cmpuint(rd(qts, LINIBRR), ==, 480);
+    close(sock_fd);
+    qtest_quit(qts);
+}
+
 static void test_intc_vectors(void)
 {
     static const struct {
@@ -873,6 +1262,18 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-linflexd/lin-slave", test_lin_slave);
     qtest_add_func("/mpc5744p-linflexd/lin-filter", test_lin_filter);
     qtest_add_func("/mpc5744p-linflexd/lin-bit-error", test_lin_bit_error);
+    qtest_add_func("/mpc5744p-linflexd/uart-fifo-tx", test_uart_fifo_tx);
+    qtest_add_func("/mpc5744p-linflexd/uart-fifo-rx", test_uart_fifo_rx);
+    qtest_add_func("/mpc5744p-linflexd/uart-char-time", test_uart_char_time);
+    qtest_add_func("/mpc5744p-linflexd/uart-timeout", test_uart_timeout);
+    qtest_add_func("/mpc5744p-linflexd/uart-gcr", test_uart_gcr);
+    qtest_add_func("/mpc5744p-linflexd/wakeup", test_wakeup);
+    qtest_add_func("/mpc5744p-linflexd/lin-extended-tx",
+                   test_lin_extended_tx);
+    qtest_add_func("/mpc5744p-linflexd/lin-extended-rx",
+                   test_lin_extended_rx);
+    qtest_add_func("/mpc5744p-linflexd/lin-dma-master", test_lin_dma_master);
+    qtest_add_func("/mpc5744p-linflexd/lin-autosync", test_lin_autosync);
 
     ret = g_test_run();
     unlink(boot_image);
