@@ -34,6 +34,14 @@
 #   make -C tests/e200 check-freertos FREERTOS_IMAGE=/path/to/image
 # Without FREERTOS_IMAGE the target says so and passes.
 #
+# `check-heartbeatcan` runs the HeartBeatCAN example (ELF) with
+# heartbeatcan_lockstep.py: 400 steps of 1 ms in strict lockstep under
+# -icount, each of which has to end at its boundary within a few host
+# seconds. HEARTBEATCAN_CAN_IF names a SocketCAN interface for CAN_0;
+# without it CAN_0 has no bus. The image is not part of this tree:
+#   make -C tests/e200 check-heartbeatcan HEARTBEATCAN_ELF=/path/to/elf
+# Without HEARTBEATCAN_ELF the target says so and passes.
+#
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 SRC_DIR := $(dir $(lastword $(MAKEFILE_LIST)))
@@ -264,8 +272,23 @@ check-freertos:
 	done; \
 	exit $$status
 
+HEARTBEATCAN_ELF ?=
+HEARTBEATCAN_CAN_IF ?=
+
+check-heartbeatcan:
+	@if [ -z "$(HEARTBEATCAN_ELF)" ]; then \
+	  echo "SKIP heartbeatcan: HEARTBEATCAN_ELF is not set"; exit 0; fi; \
+	mkdir -p $(BUILD); log=$(BUILD)/heartbeatcan.log; \
+	if timeout $(TIMEOUT) python3 $(SRC_DIR)heartbeatcan_lockstep.py \
+	     --qemu $(QEMU) \
+	     $(if $(HEARTBEATCAN_CAN_IF),--can-if $(HEARTBEATCAN_CAN_IF)) \
+	     $(HEARTBEATCAN_ELF) > $$log 2>&1; then \
+	  echo "PASS heartbeatcan ($$(grep '^PASS' $$log))"; \
+	else echo "FAIL heartbeatcan"; cat $$log; exit 1; fi
+
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all check check-devkit check-sil check-freertos clean
+.PHONY: all check check-devkit check-sil check-freertos check-heartbeatcan \
+	clean
 .SECONDARY:

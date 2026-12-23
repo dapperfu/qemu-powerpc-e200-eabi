@@ -444,6 +444,36 @@ static void et_step(MPC5744PETimerState *s, int n, bool down, int depth)
     c->cntr += down ? -1 : 1;
 }
 
+/*
+ * True if the next count of channel @n changes nothing at all. With
+ * LENGTH set and a compare value equal to the value the counter is
+ * reinitialised with (COMP2 = LOAD = 0 is the usual one), every count is
+ * a compare that reloads the same value: once the flags are set, the
+ * channel stays as it is until software writes to it. Such a count is
+ * not an event, or the timer would fire on every count of the clock.
+ */
+static bool et_idle_count(MPC5744PETimerState *s, int n, bool down)
+{
+    MPC5744PETimerChannel *c = &s->ch[n], old;
+    bool same;
+    int m;
+
+    if (et_distance(c, down) != 1 || (c->ctrl2 & CTRL2_MSTR)) {
+        return false;
+    }
+    for (m = 0; m < MPC5744P_ETIMER_NUM_CH; m++) {
+        if (m != n && CTRL1_CNTMODE(s->ch[m].ctrl1) == MODE_CASCADE &&
+            CTRL1_PRISRC(s->ch[m].ctrl1) == SRC_OUT(n)) {
+            return false;
+        }
+    }
+    memcpy(&old, c, sizeof(old));
+    et_step(s, n, down, 0);
+    same = !memcmp(&old, c, sizeof(old));
+    memcpy(c, &old, sizeof(old));
+    return same;
+}
+
 /* @k counts of channel @n in one direction, stopping if counting ends */
 static void et_count(MPC5744PETimerState *s, int n, uint64_t k)
 {
@@ -453,6 +483,9 @@ static void et_count(MPC5744PETimerState *s, int n, uint64_t k)
     while (k > 0 && et_active(s, n)) {
         uint32_t d = et_distance(c, down);
 
+        if (d == 1 && et_idle_count(s, n, down)) {
+            return;
+        }
         if (k < d) {
             c->cntr += down ? -(uint16_t)k : (uint16_t)k;
             return;
@@ -481,7 +514,7 @@ static int64_t et_next_ns(MPC5744PETimerState *s, int n)
     uint64_t tick, half;
     int64_t t;
 
-    if (!c->div2) {
+    if (!c->div2 || et_idle_count(s, n, et_down(s, n))) {
         return INT64_MAX;
     }
     tick = c->ticks + et_distance(c, et_down(s, n));
