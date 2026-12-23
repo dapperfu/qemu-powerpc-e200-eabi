@@ -287,16 +287,6 @@ bool qemu_vmstop_requested(RunState *r)
     return *r < RUN_STATE__MAX;
 }
 
-bool qemu_vmstop_pending(void)
-{
-    bool pending;
-
-    qemu_mutex_lock(&vmstop_lock);
-    pending = vmstop_requested < RUN_STATE__MAX;
-    qemu_mutex_unlock(&vmstop_lock);
-    return pending;
-}
-
 void qemu_system_vmstop_request_prepare(void)
 {
     qemu_mutex_lock(&vmstop_lock);
@@ -671,6 +661,20 @@ static int qemu_debug_requested(void)
     int r = debug_requested;
     debug_requested = 0;
     return r;
+}
+
+/*
+ * A stop that the main loop has yet to make: one asked for with
+ * qemu_system_vmstop_request(), or a vCPU's stop at a breakpoint
+ */
+bool qemu_vmstop_pending(void)
+{
+    bool pending;
+
+    qemu_mutex_lock(&vmstop_lock);
+    pending = vmstop_requested < RUN_STATE__MAX;
+    qemu_mutex_unlock(&vmstop_lock);
+    return pending || qatomic_read(&debug_requested);
 }
 
 /*
