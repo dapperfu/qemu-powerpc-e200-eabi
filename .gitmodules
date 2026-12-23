@@ -57,3 +57,7 @@
 [submodule "e200_references"]
 	path = e200_references
 	url = https://github.com/dapperfu/e200_references.git
+[submodule ".rules"]
+	path = .rules
+	url = https://github.com/dapperfu/agentic-rules.git
+	branch = vibe
