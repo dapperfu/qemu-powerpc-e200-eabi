@@ -1245,6 +1245,12 @@ uint32_t HELPER(efsmadd)(CPUPPCState *env, uint32_t a, uint32_t b, uint32_t d)
                       0);
 }
 
+uint32_t HELPER(efsmsub)(CPUPPCState *env, uint32_t a, uint32_t b, uint32_t d)
+{
+    return efs_muladd(env, a, b, d,
+                      float_muladd_negate_c);
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \
