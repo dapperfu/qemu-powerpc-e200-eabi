@@ -4049,7 +4049,7 @@ static void init_proc_e200(CPUPPCState *env)
 #define E200_BOOK_FLAGS (POWERPC_FLAG_CE | POWERPC_FLAG_DE | \
                          POWERPC_FLAG_BUS_CLK)
 
-#define E200_FAMILY(fam, text, insn, core_flags)                        \
+#define E200_FAMILY(fam, text, insn, insn2, core_flags)                 \
     POWERPC_FAMILY(fam)(ObjectClass *oc, const void *data)              \
     {                                                                   \
         DeviceClass *dc = DEVICE_CLASS(oc);                             \
@@ -4059,6 +4059,7 @@ static void init_proc_e200(CPUPPCState *env)
         pcc->check_pow = check_pow_nocheck;                             \
         pcc->check_attn = check_attn_none;                              \
         pcc->insns_flags = insn;                                        \
+        pcc->insns_flags2 = insn2;                                      \
         pcc->msr_mask = E200_MSR_MASK;                                  \
         pcc->mmu_model = POWERPC_MMU_BOOKE;                             \
         pcc->excp_model = POWERPC_EXCP_BOOKE;                           \
@@ -4068,14 +4069,17 @@ static void init_proc_e200(CPUPPCState *env)
     }
 
 E200_FAMILY(e200_vle_int, "e200 VLE integer core",
-            E200_BASE_INSN, E200_BOOK_FLAGS | POWERPC_FLAG_VLE_ONLY)
+            E200_BASE_INSN, PPC2_VLE | PPC2_VLE_ONLY,
+            E200_BOOK_FLAGS | POWERPC_FLAG_VLE_ONLY)
 E200_FAMILY(e200_classic, "e200 classic Book E core",
-            E200_BASE_INSN, E200_BOOK_FLAGS | POWERPC_FLAG_VLE)
+            E200_BASE_INSN, PPC2_VLE,
+            E200_BOOK_FLAGS | POWERPC_FLAG_VLE)
 E200_FAMILY(e200_spe, "e200 SPE core",
-            E200_BASE_INSN | PPC_SPE | PPC_SPE_SINGLE,
+            E200_BASE_INSN | PPC_SPE | PPC_SPE_SINGLE, PPC2_VLE,
             E200_BOOK_FLAGS | POWERPC_FLAG_SPE | POWERPC_FLAG_VLE)
 E200_FAMILY(e200_vle_spe, "e200 VLE SPE core",
             E200_BASE_INSN | PPC_SPE | PPC_SPE_SINGLE,
+            PPC2_VLE | PPC2_VLE_ONLY,
             E200_BOOK_FLAGS | POWERPC_FLAG_SPE | POWERPC_FLAG_VLE_ONLY)
 
 #undef E200_FAMILY
