@@ -8,9 +8,8 @@ maintained apart from upstream QEMU and kept current with it.
 
 ## The rules come first
 
-The rules in `.cursor/rules/` and `.claude/rules/` (both from the `.rules`
-submodule: `.rules/cursor/` and `.rules/claude/`) take precedence over
-everything else, `AGENTS.md` and this file included. They govern commit
+The rules in `.claude/rules/` (from the `.rules` submodule,
+`.rules/claude/`) take precedence over everything else, `AGENTS.md` and this file included. They govern commit
 timing, atomicity, message format, git user configuration, pushing, plans,
 comments and debugging. Where this file or `AGENTS.md` seems to disagree
 with them, the rules win. This file only adds what is specific to this
