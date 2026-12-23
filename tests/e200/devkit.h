@@ -108,11 +108,17 @@
 #define SPR_ESR         62
 #define SPR_IVPR        63
 #define SPR_PVR         287
+#define SPR_HID0        1008
+
+/* HID0[DOZE] (e200z4RM Table 2-10) */
+#define HID0_DOZE       0x00800000u
 
 /* ESR[PIL] (e200z4RM Table 2-6, MPC5744PRM Table 15-25) */
 #define ESR_PIL         0x08000000u
 /* MSR[EE] (e200z4RM Table 2-1, MPC5744PRM Table 15-26) */
 #define MSR_EE          0x00008000u
+/* MSR[WE] (e200z4RM Table 2-1) */
+#define MSR_WE          0x00040000u
 
 #define mfspr(n) ({ uint32_t v_; \
                     __asm__ volatile("mfspr %0, %1" : "=r"(v_) : "i"(n)); \

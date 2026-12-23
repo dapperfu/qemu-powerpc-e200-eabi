@@ -23,6 +23,8 @@
  *   - timer: PIT_0 channel 0, three periods through INTC vector 226,
  *     in software vector mode and then in hardware vector mode, where
  *     the core enters at IVPR + 226 * 4 (devkit_crt0.S);
+ *   - power management: MSR[WE] with HID0[DOZE] and MSR[EE] clear,
+ *     after which the core runs on;
  *   - ADC: an end-of-chain interrupt of ADC_1 (vector 500) with the
  *     result of the conversion;
  *   - GPIO and SIUL2 external interrupts: PA3 (J1-2, REQ3) driven by its
@@ -188,6 +190,37 @@ static void test_pit(void)
     check_eq("PIT_0 TFLG0 after the stop", REG32(PIT_TFLG(0)), 0);
 }
 
+static void msr_write(uint32_t v)
+{
+#if DEVKIT_VLE
+    __asm__ volatile("msync; mtmsr %0; se_isync" : : "r"(v) : "memory");
+#else
+    __asm__ volatile("msync; mtmsr %0; isync" : : "r"(v) : "memory");
+#endif
+}
+
+static void hid0_write(uint32_t v)
+{
+    __asm__ volatile("mtspr %0, %1" : : "i"(SPR_HID0), "r"(v));
+}
+
+/*
+ * MSR[WE] with HID0[DOZE] and MSR[EE] clear: it only asks system logic
+ * for doze (e200z4RM 8.8), so the core runs on. A core that halts here
+ * never reaches the check and the run times out.
+ */
+static void test_msr_we(void)
+{
+    uint32_t hid0 = mfspr(SPR_HID0);
+    uint32_t msr = mfmsr();
+
+    hid0_write(hid0 | HID0_DOZE);
+    msr_write(msr | MSR_WE);
+    check_eq("MSR[WE] set with HID0[DOZE]", mfmsr() & MSR_WE, MSR_WE);
+    msr_write(msr);
+    hid0_write(hid0);
+}
+
 /* The same in INTC hardware vector mode (MPC5744PRM 15.8.5.5) */
 extern volatile int __hw_vector_entries;
 
@@ -319,6 +352,7 @@ int main(void)
     test_exceptions();
     test_intc();
     test_pit();
+    test_msr_we();
     test_pit_hw_vector();
     test_adc();
     test_gpio_eirq();

@@ -2801,6 +2801,16 @@ POWERPC_FAMILY(G2LE)(ObjectClass *oc, const void *data)
  *    no standalone z2 CRM — fidelity limited to the device RM
  */
 
+/*
+ * Purpose: The e200 cores below use check_pow_none, so MSR[WE] never
+ *   halts them.
+ * Rationale: Setting MSR[WE] has no direct effect on e200 execution; it
+ *   only drives p_doze, p_nap and p_sleep for system logic. Only wait
+ *   halts the core.
+ * Constraints: The board models nothing that acts on those pins.
+ * Reference: e200z4RM Rev. 0, section 8.8
+ */
+
 /* Privileged read/write SPR with plain storage */
 static void register_e200_rw(CPUPPCState *env, int sprn, const char *name)
 {
@@ -3011,7 +3021,7 @@ POWERPC_FAMILY(e200z446n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z446n3 core";
     pcc->init_proc = init_proc_e200z446n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_SPE | PPC_SPE_SINGLE |
@@ -3062,7 +3072,7 @@ POWERPC_FAMILY(e200z760n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z760n3 core";
     pcc->init_proc = init_proc_e200z760n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_SPE | PPC_SPE_SINGLE |
@@ -3179,7 +3189,7 @@ POWERPC_FAMILY(e200z4251n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z4251n3 core";
     pcc->init_proc = init_proc_e200z4251n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_SPE_SINGLE |
@@ -3232,7 +3242,7 @@ POWERPC_FAMILY(e200z4204n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z4204n3 core";
     pcc->init_proc = init_proc_e200z4204n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_SPE_SINGLE |
@@ -3314,7 +3324,7 @@ POWERPC_FAMILY(e200z210n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z210n3 core";
     pcc->init_proc = init_proc_e200z210n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_WRTEE | PPC_RFDI | PPC_RFMCI |
@@ -3451,7 +3461,7 @@ POWERPC_FAMILY(e200z7260n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z7260n3 core";
     pcc->init_proc = init_proc_e200z7260n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     /*
      * SPE2 marks the APU; QEMU decodes SPE 1.1 and EFPU2 only so far, so
@@ -3515,7 +3525,7 @@ POWERPC_FAMILY(e200z4201n3)(ObjectClass *oc, const void *data)
 
     dc->desc = "e200z4201n3 core";
     pcc->init_proc = init_proc_e200z4201n3;
-    pcc->check_pow = check_pow_hid0;
+    pcc->check_pow = check_pow_none;
     pcc->check_attn = check_attn_none;
     pcc->insns_flags = PPC_INSNS_BASE | PPC_ISEL | PPC_WAIT |
                        PPC_SPE_SINGLE |
