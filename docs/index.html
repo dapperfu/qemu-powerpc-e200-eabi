@@ -133,6 +133,45 @@
     </nav>
   </div>
 </header>
+<!-- Sister projects: keep in step across all three repositories. -->
+<style>
+.sisters{max-width:1100px;margin:32px auto;padding:20px 24px;border:1px solid rgba(255,255,255,.12);border-radius:12px;background:rgba(255,255,255,.03);font:15px/1.55 system-ui,sans-serif;color:inherit}
+.sisters h2{margin:0 0 4px;font-size:1.25rem;border:0;padding:0}
+.sisters .sub{opacity:.75;margin:0 0 14px}
+.sisters .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.sisters .card2{padding:12px 14px;border:1px solid rgba(255,255,255,.1);border-radius:8px}
+.sisters .card2.here{border-color:#4fa3ff;background:rgba(79,163,255,.08)}
+.sisters .role{font-size:.75rem;text-transform:uppercase;letter-spacing:.08em;opacity:.7}
+.sisters .card2 a{font-weight:600}
+.sisters .flow{margin:14px 0 0;opacity:.85;font-family:ui-monospace,monospace;font-size:.85rem}
+</style>
+<section class="sisters" id="sister-projects">
+<h2>Part of the MPC5744P simulation stack</h2>
+<p class="sub">Three repositories run one unmodified firmware ELF on a desktop. This page covers <strong>qemu-powerpc-e200-eabi</strong>. The other two are linked below.</p>
+<div class="grid"><div class="card2 here"><div class="role">The emulator (the driver) · you are here</div><a href="https://dapperfu.github.io/qemu-powerpc-e200-eabi/">qemu-powerpc-e200-eabi</a><p style="margin:6px 0">A QEMU fork that models the e200z4 core, VLE and the MPC5744P / DEVKIT board, and maps its FlexCAN controllers straight onto Linux SocketCAN.</p><small><a href="https://github.com/dapperfu/qemu-powerpc-e200-eabi">source</a> · <a href="https://dapperfu.github.io/qemu-powerpc-e200-eabi/">docs</a></small></div><div class="card2"><div class="role">The SIL harness</div><a href="https://dapperfu.github.io/qemu-eabivle-sil/">qemu-eabivle-sil</a><p style="margin:6px 0">An abstract HIL in software: it tests CAN, ADC, GPIO, PIT, PWM, UART/LIN and more through the board's pins, and benchmarks the emulator by running all of the Examples.</p><small><a href="https://github.com/dapperfu/qemu-eabivle-sil">source</a> · <a href="https://dapperfu.github.io/qemu-eabivle-sil/">docs</a></small></div><div class="card2"><div class="role">The board GUI</div><a href="https://dapperfu.github.io/DEVKIT-MPC5744P-SIL/">DEVKIT-MPC5744P-SIL</a><p style="margin:6px 0">A Rust desktop view of the DEVKIT with a pot slider, two user buttons and three LEDs, plus FlexCAN bridged to SocketCAN with a candump-style frame list.</p><small><a href="https://github.com/dapperfu/DEVKIT-MPC5744P-SIL">source</a> · <a href="https://dapperfu.github.io/DEVKIT-MPC5744P-SIL/">docs</a></small></div></div>
+<p class="flow">firmware.elf → qemu-powerpc-e200-eabi (CPU + board) ⇄ sil=&lt;socket&gt; ⇄ qemu-eabivle-sil (tests, benchmarks) / DEVKIT-MPC5744P-SIL (GUI) · canbus0 ⇄ SocketCAN (can0 / vcan0)</p>
+</section>
+<section class="sisters" id="fork-differences">
+<h2>How this fork differs from mainline QEMU</h2>
+<p class="sub">Mainline QEMU targets servers, desktops and popular Arm and RISC-V boards. This fork targets one automotive-class microcontroller in depth, for embedded development and testing.</p>
+<table style="width:100%;border-collapse:collapse">
+<tr><th style="text-align:left;padding:6px">Area</th><th style="text-align:left;padding:6px">Mainline QEMU</th><th style="text-align:left;padding:6px">This fork</th></tr>
+<tr><td style="padding:6px">CPU</td><td style="padding:6px">Book E e500 and server PowerPC</td><td style="padding:6px">e200z4 models, VLE instruction set, SPE / SPE2 / EFPU2</td></tr>
+<tr><td style="padding:6px">Machine</td><td style="padding:6px">No MPC57xx board</td><td style="padding:6px"><code>devkit-mpc5744p</code> (and <code>devkit-mpc5748g</code>) with real memory map, INTC, PIT, STM, LINFlexD, FlexCAN, ADC, eTimer, FlexPWM, SIUL2</td></tr>
+<tr><td style="padding:6px">Pins</td><td style="padding:6px">Registers only</td><td style="padding:6px">Pads, connector pins and board nets are modelled, and a harness can drive and sample them</td></tr>
+<tr><td style="padding:6px">SIL bridge</td><td style="padding:6px">None</td><td style="padding:6px"><code>-M devkit-mpc5744p,sil=&lt;chardev&gt;</code>, a JSON Lines protocol to set buttons, ADC volts and faults, watch LEDs and step virtual time in lockstep</td></tr>
+<tr><td style="padding:6px">CAN</td><td style="padding:6px">Generic <code>can-bus</code> objects for PCI CAN cards</td><td style="padding:6px">FlexCAN wired to <code>canbusN</code> machine properties that bind directly to a Linux SocketCAN interface</td></tr>
+<tr><td style="padding:6px">Firmware</td><td style="padding:6px">OS kernels and bootloaders</td><td style="padding:6px">The same bare-metal / FreeRTOS ELF you would flash, built with the e200 / VLE fork of LLVM</td></tr>
+</table>
+<h3 style="margin-top:18px">Binding CAN to SocketCAN</h3>
+<p>Give FlexCAN_0 a host interface name. QEMU creates the bus and the <code>can-host-socketcan</code> backend for you, so <code>candump</code>, <code>cansend</code> and real tools work on the guest's frames unchanged:</p>
+<pre><code>sudo modprobe vcan
+sudo ip link add dev vcan0 type vcan &amp;&amp; sudo ip link set up vcan0
+qemu-system-e200 -M devkit-mpc5744p,canbus0=vcan0 -kernel firmware.elf
+candump -ta vcan0</code></pre>
+<p>Use a real <code>can0</code> adapter instead of <code>vcan0</code> to put the emulated ECU on a physical bus for HIL work. The long form with explicit <code>-object can-host-socketcan</code> / <code>can-host-candump</code> endpoints is documented in <code>docs/system/ppc/e200-sil.rst</code>.</p>
+</section>
+
 
 <div class="hero">
   <div class="wrap">
@@ -142,7 +181,7 @@
        without the hardware.</p>
     <a class="btn btn-primary" href="#start">Get started</a>
     <a class="btn btn-outline"
-       href="https://github.com/dapperfu/qemu/tree/e200-vle-mpc5744p">View source</a>
+       href="https://github.com/dapperfu/qemu-powerpc-e200-eabi/tree/e200-vle-v3">View source</a>
   </div>
 </div>
 
@@ -219,15 +258,15 @@
   <div class="wrap">
     <h2>Get started</h2>
     <p class="lead">Build the emulator, then run the test suites.</p>
-<pre>git clone -b e200-vle-mpc5744p https://github.com/dapperfu/qemu.git
+<pre>git clone -b e200-vle-v3 https://github.com/dapperfu/qemu-powerpc-e200-eabi.git
 mkdir qemu/build-e200 &amp;&amp; cd qemu/build-e200
 ../configure --target-list=e200-softmmu,ppc-softmmu
 make -j"$(nproc)"
 make check-qtest-e200</pre>
     <p>See the
-       <a href="https://github.com/dapperfu/qemu/blob/e200-vle-mpc5744p/README.e200">README</a>
+       <a href="https://github.com/dapperfu/qemu-powerpc-e200-eabi/blob/e200-vle-v3/README.e200">README</a>
        and the
-       <a href="https://github.com/dapperfu/qemu/blob/e200-vle-mpc5744p/plans/qemu-mpc5744p.md">project plan</a>
+       <a href="https://github.com/dapperfu/qemu-powerpc-e200-eabi/blob/e200-vle-v3/plans/qemu-mpc5744p.md">project plan</a>
        for details.</p>
   </div>
 </section>

@@ -529,7 +529,7 @@
     <div class="row g-4">
       <div class="col-lg-6">
         <h3 class="h6 text-body-secondary">Build QEMU and <code>qemu-eabivle-sil</code></h3>
-<pre><code>git clone -b e200-vle-mpc5744p https://github.com/dapperfu/qemu.git
+<pre><code>git clone -b e200-vle-v3 https://github.com/dapperfu/qemu-powerpc-e200-eabi.git
 cd qemu
 mkdir build-e200 &amp;&amp; cd build-e200
 ../configure --target-list=e200-softmmu
@@ -563,7 +563,7 @@ SIL_SRC=/projects/qemu-eabivle-sil make -C .. qemu-sil</code></pre>
     </div>
     <p class="text-body-secondary mt-3 mb-0">
       Details for the package layout and the AI-only fork rule are in
-      <a href="https://github.com/dapperfu/qemu/blob/e200-vle-mpc5744p/README.e200"><code>README.e200</code></a>.
+      <a href="https://github.com/dapperfu/qemu-powerpc-e200-eabi/blob/e200-vle-v3/README.e200"><code>README.e200</code></a>.
       Protocol reference:
       <a href="system/ppc/e200-sil.rst"><code>docs/system/ppc/e200-sil.rst</code></a>.
     </p>

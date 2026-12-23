@@ -4,7 +4,7 @@ e200 / VLE fork of QEMU
 A free simulator for an embedded processor, not another general-purpose
 virtual machine.
 
-This branch (e200-vle-mpc5744p) of github.com/dapperfu/qemu is a fork of
+This branch (e200-vle-v3) of github.com/dapperfu/qemu-powerpc-e200-eabi is a fork of
 upstream QEMU (https://www.qemu.org/, source at
 https://gitlab.com/qemu-project/qemu). Upstream QEMU is the generic
 machine emulator and virtualizer: servers, desktops, phones, and the
@@ -173,3 +173,25 @@ References
 
 The manuals the plan cites are in reference/, which is not tracked.
 Citations name the manual and its section, table, figure or page.
+
+Sister projects
+---------------
+
+This repository is one of three that run an unmodified MPC5744P firmware
+ELF on a desktop:
+
+- qemu-powerpc-e200-eabi: the emulator and the driver of the stack.
+  e200z4 / VLE CPU, the devkit-mpc5744p machine, the SIL bridge, and
+  FlexCAN bound to Linux SocketCAN (-M devkit-mpc5744p,canbus0=vcan0).
+  https://github.com/dapperfu/qemu-powerpc-e200-eabi
+  https://dapperfu.github.io/qemu-powerpc-e200-eabi/
+- qemu-eabivle-sil: an abstract HIL in software. It tests CAN, ADC, GPIO,
+  PIT, PWM, UART/LIN and more through the pins, and benchmarks the stack
+  by running all of the DEVKIT-MPC5744P Examples.
+  https://github.com/dapperfu/qemu-eabivle-sil
+  https://dapperfu.github.io/qemu-eabivle-sil/
+- DEVKIT-MPC5744P-SIL: a Rust GUI of the board with a pot slider, two
+  user buttons, three LEDs, and a candump-style view of CAN bridged to
+  SocketCAN.
+  https://github.com/dapperfu/DEVKIT-MPC5744P-SIL
+  https://dapperfu.github.io/DEVKIT-MPC5744P-SIL/

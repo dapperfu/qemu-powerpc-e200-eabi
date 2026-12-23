@@ -2,7 +2,7 @@
 <!--
   Software-in-the-loop lab for the DEVKIT-MPC5744P.
 
-  e200 fork only (github.com/dapperfu/qemu, branch e200-vle-mpc5744p).
+  e200 fork only (github.com/dapperfu/qemu-powerpc-e200-eabi, branch e200-vle-v3).
   The product landing page for qemu-sil is sil.html; this file is the lab.
   Written with AI assistance; under docs/devel/code-provenance.rst it must
   never be submitted to upstream QEMU.
@@ -329,9 +329,9 @@
 <h3>3.2 Get the fork and build QEMU</h3>
 <p>Clone the fork, switch to the working branch and build the PowerPC system emulator:</p>
 <pre><code>export QEMU_SRC="$HOME/qemu"
-git clone https://github.com/dapperfu/qemu.git "$QEMU_SRC"
+git clone https://github.com/dapperfu/qemu-powerpc-e200-eabi.git "$QEMU_SRC"
 cd "$QEMU_SRC"
-git checkout e200-vle-mpc5744p
+git checkout e200-vle-v3
 mkdir -p build-e200-release && cd build-e200-release
 ../configure --target-list=e200-softmmu --disable-debug-tcg
 make -j"$(nproc)"
@@ -634,7 +634,7 @@ PASS freertos_leds realtime     # on a quiet host; see section 6</code></pre>
 <pre><code>cd "$QEMU_SRC"
 git fetch origin
 git status -sb
-git log --oneline origin/e200-vle-mpc5744p -6</code></pre>
+git log --oneline origin/e200-vle-v3 -6</code></pre>
 <p>
   At the time of writing, the last four commits of the FreeRTOS work were:
 </p>
@@ -729,7 +729,7 @@ git log --oneline origin/e200-vle-mpc5744p -6</code></pre>
 
 <h3>10.1 What is different</h3>
 <table>
-  <thead><tr><th>Area</th><th>Mainline QEMU (<code>master</code>)</th><th>This fork (<code>e200-vle-mpc5744p</code>)</th></tr></thead>
+  <thead><tr><th>Area</th><th>Mainline QEMU (<code>master</code>)</th><th>This fork (<code>e200-vle-v3</code>)</th></tr></thead>
   <tbody>
     <tr>
       <td>e200 CPUs</td>
