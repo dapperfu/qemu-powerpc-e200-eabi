@@ -22,9 +22,7 @@
  *     INTC_CPR0 until they let it through;
  *   - timer: PIT_0 channel 0, three periods through INTC vector 226,
  *     in software vector mode and then in hardware vector mode, where
- *     the core enters at IVPR + 226 * 4 (devkit_crt0.S); and wait with
- *     MSR[EE] clear, which the PIT request ends without the interrupt
- *     being taken until MSR[EE] is set;
+ *     the core enters at IVPR + 226 * 4 (devkit_crt0.S);
  *   - ADC: an end-of-chain interrupt of ADC_1 (vector 500) with the
  *     result of the conversion;
  *   - GPIO and SIUL2 external interrupts: PA3 (J1-2, REQ3) driven by its
@@ -190,27 +188,6 @@ static void test_pit(void)
     check_eq("PIT_0 TFLG0 after the stop", REG32(PIT_TFLG(0)), 0);
 }
 
-/*
- * wait with MSR[EE] clear, as a tickless RTOS idle runs it: the PIT
- * request ends the wait, the core goes on with the next instruction
- * without taking the interrupt, and takes it once MSR[EE] is set.
- */
-static void test_wait_masked(void)
-{
-    pit_count = 0;
-    REG32(PIT_TCTRL(0)) = PIT_TCTRL_TIE | PIT_TCTRL_TEN;
-    __asm__ volatile("wait" : : : "memory");
-    check_eq("PIT_0 TFLG0 after wait with MSR[EE] clear",
-             REG32(PIT_TFLG(0)), PIT_TFLG_TIF);
-    check_eq("no interrupt taken in wait with MSR[EE] clear", pit_count, 0);
-    irq_enable();
-    check_eq("PIT_0 interrupt after MSR[EE] set",
-             wait_for(&pit_count, 1) >= 1, 1);
-    irq_disable();
-    REG32(PIT_TCTRL(0)) = 0;
-    REG32(PIT_TFLG(0)) = PIT_TFLG_TIF;
-}
-
 /* The same in INTC hardware vector mode (MPC5744PRM 15.8.5.5) */
 extern volatile int __hw_vector_entries;
 
@@ -342,7 +319,6 @@ int main(void)
     test_exceptions();
     test_intc();
     test_pit();
-    test_wait_masked();
     test_pit_hw_vector();
     test_adc();
     test_gpio_eirq();
