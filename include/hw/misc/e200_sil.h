@@ -101,6 +101,23 @@ typedef struct E200SILWave {
     bool started;           /* first sample at start_ns has been applied */
 } E200SILWave;
 
+/*
+ * A net the harness counts instead of observing (HELLO "count"): its edges
+ * are summed per quantum and reported as one COUNT before each SYNC.
+ */
+typedef struct E200SILCounter {
+    int net;
+    bool level;             /* high after the last edge */
+    uint64_t edges;         /* in this quantum */
+    uint64_t rising;
+    int64_t t_first;        /* first and last edge in this quantum */
+    int64_t t_last;
+    int64_t last_rise;      /* any quantum; -1 before the first */
+    int64_t period_ns;      /* last rise-to-rise time in this quantum */
+    int64_t high_ns;        /* time high in this quantum */
+    int64_t window_start;
+} E200SILCounter;
+
 /* The most NCF inputs of an FCCU a FAULT can name */
 #define E200_SIL_MAX_NCF    128
 
@@ -133,6 +150,8 @@ struct E200SILState {
     GArray *batched;        /* QDict * of the edges since the last SYNC */
     size_t batched_bytes;   /* their encoded length */
     uint32_t events;        /* OBSERVE events since the last SYNC */
+    E200SILCounter *counters;   /* HELLO "count", or NULL */
+    uint32_t num_counters;
 
     /*
      * Requests with a time still to come, by time and then by seq, and

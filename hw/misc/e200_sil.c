@@ -99,7 +99,7 @@ struct E200SILDeferred {
 static const char * const sil_features[] = {
     "drive", "sample", "fault", "reset", "lockstep", "free", "edge_batch",
     "diag", "wave", "on_disconnect", "pads", "cancel", "batch_split",
-    "reset_generation", "vmstate",
+    "reset_generation", "vmstate", "count",
 };
 
 static const char * const sil_defer_names[] = {
@@ -523,12 +523,157 @@ static void sil_emit(E200SILState *s, QDict *msg)
     }
 }
 
+/*
+ * Purpose: Report MHz pad signals (FlexPWM, eTimer outputs) without one
+ *   OBSERVE per edge.
+ * Rationale: Each OBSERVE is a JSON frame of a few hundred bytes; a 4 MHz
+ *   output gives eight million a second, which no harness keeps up with.
+ *   A frequency counter per net, read out once per quantum, keeps the
+ *   information a test checks (rate, period, duty) at a constant cost.
+ * Assumptions: Lockstep, so every quantum ends in a SYNC.
+ */
+static E200SILCounter *sil_counter(E200SILState *s, int net)
+{
+    uint32_t i;
+
+    for (i = 0; i < s->num_counters; i++) {
+        if (s->counters[i].net == net) {
+            return &s->counters[i];
+        }
+    }
+    return NULL;
+}
+
+static bool sil_count_edge(E200SILState *s, int net)
+{
+    E200SILCounter *c = sil_counter(s, net);
+    int64_t now = sil_now();
+    bool level;
+
+    if (!c) {
+        return false;
+    }
+    level = e200_board_value(s->board, net) == E200_BOARD_HIGH;
+    if (level == c->level) {
+        return true;    /* not an edge: float, periph or a repeat */
+    }
+    /* t_last: the last edge, or the start of the quantum if later */
+    if (c->level) {
+        c->high_ns += now - c->t_last;
+    }
+    if (!c->edges) {
+        c->t_first = now;
+    }
+    c->edges++;
+    c->t_last = now;
+    if (level) {
+        c->rising++;
+        if (c->last_rise >= 0) {
+            c->period_ns = now - c->last_rise;
+        }
+        c->last_rise = now;
+    }
+    c->level = level;
+    return true;
+}
+
+/* One COUNT per counted net that changed in the quantum ending now */
+static void sil_flush_counters(E200SILState *s)
+{
+    int64_t now = sil_now();
+    uint32_t i;
+
+    for (i = 0; i < s->num_counters; i++) {
+        E200SILCounter *c = &s->counters[i];
+        QDict *msg;
+
+        if (c->level) {
+            c->high_ns += now - c->t_last;
+        }
+        if (c->edges) {
+            msg = sil_msg(s, "COUNT");
+            sil_put_fmt(msg, "id", "net:%s",
+                        s->board->desc->nets[c->net].name);
+            qdict_put_int(msg, "edges", c->edges);
+            qdict_put_int(msg, "rising", c->rising);
+            qdict_put_int(msg, "t_first", c->t_first);
+            qdict_put_int(msg, "t_last", c->t_last);
+            qdict_put_int(msg, "period_ns", c->period_ns);
+            qdict_put_int(msg, "high_ns", c->high_ns);
+            qdict_put_int(msg, "window_ns", now - c->window_start);
+            qdict_put_str(msg, "value", c->level ? "high" : "low");
+            sil_emit(s, msg);
+        }
+        c->edges = c->rising = 0;
+        c->period_ns = c->high_ns = 0;
+        c->window_start = now;
+        c->t_last = now;
+    }
+}
+
+/* HELLO "count": a list of nets, "net:NAME" or NAME */
+static bool sil_parse_count(E200SILState *s, const QDict *req, int64_t seq,
+                            bool lockstep)
+{
+    QObject *obj = qdict_get(req, "count");
+    QList *list = obj ? qobject_to(QList, obj) : NULL;
+    const QListEntry *e;
+    g_autofree E200SILCounter *counters = NULL;
+    uint32_t n = 0;
+
+    if (!obj) {
+        g_free(s->counters);
+        s->counters = NULL;
+        s->num_counters = 0;
+        return true;
+    }
+    if (!list) {
+        sil_error(s, seq, "bad_request", "count is a list of nets");
+        return false;
+    }
+    if (!lockstep) {
+        sil_error(s, seq, "bad_request", "COUNT comes before each SYNC, so "
+                  "count needs lockstep");
+        return false;
+    }
+    counters = g_new0(E200SILCounter, qlist_size(list));
+    QLIST_FOREACH_ENTRY(list, e) {
+        QString *qs = qobject_to(QString, qlist_entry_obj(e));
+        const char *name = qs ? qstring_get_str(qs) : NULL;
+        int net;
+
+        if (name && g_str_has_prefix(name, "net:")) {
+            name += 4;
+        }
+        net = name ? e200_board_find_net(s->board, name) : -1;
+        if (net < 0) {
+            sil_error(s, seq, "unknown_id", "count: %s is not a net",
+                      name ? name : "(not a string)");
+            return false;
+        }
+        counters[n].net = net;
+        counters[n].level =
+            e200_board_value(s->board, net) == E200_BOARD_HIGH;
+        counters[n].last_rise = -1;
+        counters[n].window_start = sil_now();
+        counters[n].t_last = counters[n].window_start;
+        n++;
+    }
+    g_free(s->counters);
+    s->counters = g_steal_pointer(&counters);
+    s->num_counters = n;
+    return true;
+}
+
 static void sil_board_event(void *opaque, const E200BoardEvent *ev)
 {
     E200SILState *s = opaque;
     QDict *msg;
 
     if (!s->ready) {
+        return;
+    }
+    if (sil_count_edge(s, ev->net)) {
         return;
     }
     msg = sil_msg(s, "OBSERVE");
@@ -1288,6 +1433,7 @@ static void sil_send_sync(E200SILState *s, const char *stopped)
 {
     QDict *msg;
 
+    sil_flush_counters(s);
     if (s->batch && s->batched->len) {
         sil_flush_batch(s, false);
     }
@@ -1526,6 +1672,9 @@ static void sil_op_hello(E200SILState *s, const QDict *req, int64_t seq)
         sil_error(s, seq, "bad_request", "on_disconnect is release or hold");
         return;
     }
+    if (!sil_parse_count(s, req, seq, !strcmp(mode, "lockstep"))) {
+        return;
+    }
 
     s->on_disconnect = disc && !strcmp(disc, "hold") ?
                        E200_SIL_DISCONNECT_HOLD : E200_SIL_DISCONNECT_RELEASE;
@@ -1551,6 +1700,17 @@ static void sil_op_hello(E200SILState *s, const QDict *req, int64_t seq)
     qdict_put_int(msg, "quantum_ns", quantum);
     qdict_put_bool(msg, "strict", s->strict);
     qdict_put_str(msg, "observe", s->batch ? "batch" : "events");
+    if (s->num_counters) {
+        QList *cl = qlist_new();
+        uint32_t i;
+
+        for (i = 0; i < s->num_counters; i++) {
+            g_autofree char *id = g_strdup_printf("net:%s",
+                s->board->desc->nets[s->counters[i].net].name);
+            qlist_append_str(cl, id);
+        }
+        qdict_put(msg, "count", cl);
+    }
     qdict_put_str(msg, "on_disconnect",
                   s->on_disconnect == E200_SIL_DISCONNECT_HOLD ?
                   "hold" : "release");

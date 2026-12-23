@@ -808,6 +808,61 @@ static void test_wave(void)
     harness_free(h);
 }
 
+/*
+ * HELLO "count": PA3 (J1-2) is counted, not observed. A 10 kHz square,
+ * 30 % duty, for ten periods in one 2 ms quantum gives one COUNT with
+ * 20 edges, 10 rising, a 100 us period and 300 us high per period.
+ */
+static void test_count(void)
+{
+    Harness *h = harness_new("");
+    QTestState *qts = h->qts;
+    int64_t sync;
+    QDict *msg;
+
+    qtest_writel(qts, MSCR(PA3), MSCR_IBE);
+    msg = harness_hello(h, ",\"mode\":\"lockstep\",\"quantum_ns\":2000000,"
+                        "\"count\":[\"net:PA3\"]");
+    g_assert_cmpstr(qstring_get_str(qobject_to(QString, qlist_entry_obj(
+        qlist_first(qdict_get_qlist(msg, "count"))))), ==, "net:PA3");
+    qobject_unref(msg);
+    msg = harness_recv(h, "SYNC");
+    sync = qdict_get_int(msg, "seq");
+    qobject_unref(msg);
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"WAVE\","
+                                "\"id\":\"J1-2\",\"shape\":\"square\","
+                                "\"period_ns\":100000,\"high_ns\":30000,"
+                                "\"count\":10"));
+    harness_continue(h, sync, 2000000);
+    msg = harness_recv(h, "COUNT");
+    g_assert_cmpstr(qdict_get_str(msg, "id"), ==, "net:PA3");
+    g_assert_cmpint(qdict_get_int(msg, "rising"), ==, 10);
+    g_assert_cmpint(qdict_get_int(msg, "period_ns"), ==, 100000);
+    g_assert_cmpint(qdict_get_int(msg, "high_ns"), ==, 300000);
+    g_assert_cmpint(qdict_get_int(msg, "edges"), >=, 19);
+    qobject_unref(msg);
+    msg = harness_recv(h, "SYNC");
+    g_assert_cmpint(qdict_get_int(msg, "events"), ==, 1);
+    qobject_unref(msg);
+    harness_free(h);
+}
+
+/* count needs lockstep, and names nets only */
+static void test_count_errors(void)
+{
+    Harness *h = harness_new("");
+    g_autofree char *free_mode = g_strdup_printf(
+        "\"type\":\"HELLO\",\"version\":2,\"map_hash\":\"%s\","
+        "\"mode\":\"free\",\"count\":[\"net:PA3\"]", h->hash);
+    g_autofree char *bad_net = g_strdup_printf(
+        "\"type\":\"HELLO\",\"version\":2,\"map_hash\":\"%s\","
+        "\"mode\":\"lockstep\",\"count\":[\"net:NOPE\"]", h->hash);
+
+    harness_error(h, free_mode, "bad_request");
+    harness_error(h, bad_net, "unknown_id");
+    harness_free(h);
+}
+
 static void test_disconnect_hold(void)
 {
     Harness *h = harness_new("");
@@ -1668,6 +1723,8 @@ int main(int argc, char **argv)
     qtest_add_func("/devkit-mpc5744p-sil/parts", test_parts);
     qtest_add_func("/devkit-mpc5744p-sil/analog", test_analog);
     qtest_add_func("/devkit-mpc5744p-sil/wave", test_wave);
+    qtest_add_func("/devkit-mpc5744p-sil/count", test_count);
+    qtest_add_func("/devkit-mpc5744p-sil/count-errors", test_count_errors);
     qtest_add_func("/devkit-mpc5744p-sil/disconnect-hold",
                    test_disconnect_hold);
     qtest_add_func("/devkit-mpc5744p-sil/lockstep", test_lockstep);
