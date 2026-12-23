@@ -19,8 +19,9 @@
  *            shifts levels, so the LIN connector carries what the UART
  *            sends and receives: the backend of serial1 stands for that
  *            wire, byte for byte. The SBC runs from the 12 V input
- *            (ext-12v); without it, or with J175 moved to the headers,
- *            serial1 is not connected
+ *            (ext-12v); without it serial1 is not connected. With J175
+ *            at 3-5+4-6 (moved to the headers) serial1 is a UART adapter
+ *            on those header pins, with no transceiver echo
  *   canbus0  FlexCAN_0 (PB0 TX / PB1 RX) on the SBC's CAN transceiver
  *            through J174, under the same conditions. canbus1 and canbus2
  *            are CAN_1 and CAN_2, which the board brings to its headers
@@ -328,6 +329,14 @@ static void devkit_mpc5744p_init(MachineState *machine)
         qdev_prop_set_chr(DEVICE(&dms->soc.linflexd[1]), "chardev",
                           serial_hd(1));
         qdev_prop_set_bit(DEVICE(&dms->soc.linflexd[1]), "echo", true);
+    } else if (!strcmp(e200_board_jumper(&dms->board, "J175"), "3-5+4-6")) {
+        /*
+         * J175 at 3-5+4-6 takes TXD/RXD to the header pins instead of the
+         * SBC, where a UART adapter is wired: serial1 is that adapter, no
+         * transceiver, so no echo. Scripted keys reach the firmware as typed.
+         */
+        qdev_prop_set_chr(DEVICE(&dms->soc.linflexd[1]), "chardev",
+                          serial_hd(1));
     } else if (serial_hd(1)) {
         warn_report("devkit-mpc5744p: LINFlexD_1 is not on a powered LIN "
                     "transceiver (J175 %s, ext-12v %s): serial1 is not "
