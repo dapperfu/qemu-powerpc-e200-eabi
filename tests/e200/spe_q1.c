@@ -55,6 +55,12 @@ static uint32_t efsmsub(uint32_t d, uint32_t a, uint32_t b)
     return d;
 }
 
+static uint32_t efsnmadd(uint32_t d, uint32_t a, uint32_t b)
+{
+    __asm__ volatile("efsnmadd %0, %1, %2" : "+r"(d) : "r"(a), "r"(b));
+    return d;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -110,6 +116,14 @@ static void test_efsmsub(void)
     test_end();
 }
 
+static void test_efsnmadd(void)
+{
+    test_begin("efsnmadd");
+    /* rD = -(2*4+1) = -9 */
+    CHECK_EQ(efsnmadd(0x3f800000u, 0x40000000u, 0x40800000u), 0xc1100000u);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
@@ -117,5 +131,6 @@ int main(void)
     test_efsmin();
     test_efsmadd();
     test_efsmsub();
+    test_efsnmadd();
     return failures;
 }
