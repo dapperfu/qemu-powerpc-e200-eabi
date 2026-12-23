@@ -17,19 +17,26 @@
  *     CAN_CTRL2, 64 message buffers at 0x80, CAN_RXIMR0-63 at 0x880;
  *   - transmission (37.4.2): CODE 0b1100 written to a buffer sends the
  *     frame; the buffer goes to 0b1000 and its flag is set;
- *   - reception (37.4.4): a frame goes to the first matching buffer with
- *     CODE 0b0100 (empty), else to the first matching one that is full or
- *     overrun, which becomes overrun; a buffer written by the frame gets
- *     CODE 0b0010 (or 0b0110), the time stamp and its flag. The mask is
- *     CAN_RXIMRn with MCR[IRMQ] = 1, else CAN_RX14MASK, CAN_RX15MASK or
+ *   - reception (45.4.4): with MCR[IRMQ] = 1 a frame goes to the first
+ *     matching buffer that is free to receive, empty or full and serviced,
+ *     else to the last matching one; with IRMQ = 0, to the first matching
+ *     one. A buffer written by the frame gets CODE 0b0010 if it was free,
+ *     else 0b0110 (overrun, Table 45-6), the time stamp and its flag. The
+ *     mask is CAN_RXIMRn with IRMQ = 1, else CAN_RX14MASK, CAN_RX15MASK or
  *     CAN_RXMGMASK;
+ *   - buffer lock (45.4.6.3): reading the C/S word of a full or overrun
+ *     buffer locks it; reading CAN_TIMER or the C/S word of another buffer
+ *     unlocks it and marks it serviced, as does a write to its C/S word.
+ *     A frame for a locked buffer waits in the serial message buffer and
+ *     moves in at the unlock; a later one replaces it. Debugger reads
+ *     neither lock nor unlock;
  *   - self reception unless MCR[SRXDIS] = 1.
  * A frame is on the bus as soon as it is written: there is no arbitration,
  * no bit timing and no error. The free running timer counts bits at a
  * nominal 500 kbit/s.
- * Not modelled: the Rx FIFO (MCR[RFEN]), remote frame replies, buffer
- * locking, abort (MCR[AEN]), error and bus-off states, listen-only and
- * loop-back modes, the ECC registers.
+ * Not modelled: the Rx FIFO (MCR[RFEN]), remote frame replies, the lock
+ * of an empty buffer with IRMQ = 0, abort (MCR[AEN]), error and bus-off
+ * states, listen-only and loop-back modes, the ECC registers.
  *
  * Pins (MPC5744PRM 45.2, 16.2.11, 16.2.12, Tables 4-7 and 4-9): frames
  * go out only while the SIUL2 routes CAN Tx to a pad and CAN Rx from one
@@ -207,17 +214,60 @@ static void fc_set_flag(MPC5744PFlexCANState *s, int n)
     s->regs[n < 32 ? R(A_IFLAG1) : R(A_IFLAG2)] |= 1u << (n & 31);
 }
 
+/* Write @f into receive buffer @n */
+static void fc_move_in(MPC5744PFlexCANState *s, int n, const qemu_can_frame *f)
+{
+    bool ext = f->can_id & QEMU_CAN_EFF_FLAG;
+    uint32_t id = ext ? f->can_id & QEMU_CAN_EFF_MASK
+                      : (f->can_id & QEMU_CAN_SFF_MASK) << ID_STD_SHIFT;
+    int dlc = MIN(f->can_dlc, 8);
+    uint32_t *mb = fc_mb(s, n);
+    uint32_t code = (mb[0] & CS_CODE_MASK) >> CS_CODE_SHIFT;
+
+    /* Table 45-6: a frame into a buffer not yet serviced is an overrun */
+    if (code == CODE_RX_EMPTY || (s->serviced & BIT_ULL(n))) {
+        code = CODE_RX_FULL;
+    } else {
+        code = CODE_RX_OVERRUN;
+    }
+    s->serviced &= ~BIT_ULL(n);
+    mb[0] = (code << CS_CODE_SHIFT) | (ext ? CS_IDE | CS_SRR : 0) |
+            (f->can_id & QEMU_CAN_RTR_FLAG ? CS_RTR : 0) |
+            (dlc << CS_DLC_SHIFT) | fc_timer(s);
+    mb[1] = (mb[1] & ~ID_EXT_MASK) | id;
+    mb[2] = ldl_be_p(&f->data[0]);
+    mb[3] = ldl_be_p(&f->data[4]);
+    fc_set_flag(s, n);
+    trace_mpc5744p_flexcan_rx(n, f->can_id, dlc);
+}
+
+/* Release the buffer lock; the buffer has been serviced (45.4.6.3) */
+static void fc_unlock(MPC5744PFlexCANState *s)
+{
+    int n = s->locked_mb;
+
+    if (n < 0) {
+        return;
+    }
+    s->locked_mb = -1;
+    s->serviced |= BIT_ULL(n);
+    if (s->smb_pending) {
+        s->smb_pending = false;
+        fc_move_in(s, n, &s->smb);
+    }
+}
+
 /* Put a frame in a matching receive buffer; true when one took it */
 static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
 {
     bool ext = f->can_id & QEMU_CAN_EFF_FLAG;
     uint32_t id = ext ? f->can_id & QEMU_CAN_EFF_MASK
                       : (f->can_id & QEMU_CAN_SFF_MASK) << ID_STD_SHIFT;
+    bool irmq = s->regs[R(A_MCR)] & MCR_IRMQ;
     int nmb = fc_num_mb(s);
     int target = -1;
     uint32_t *mb;
     uint32_t code;
-    int dlc = MIN(f->can_dlc, 8);
     int i;
 
     for (i = 0; i < nmb; i++) {
@@ -232,7 +282,7 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
         if (!!(mb[0] & CS_IDE) != ext) {
             continue;
         }
-        if (s->regs[R(A_MCR)] & MCR_IRMQ) {
+        if (irmq) {
             mask = s->regs[R(A_RXIMR) + i];
         } else if (i == 14) {
             mask = s->regs[R(A_RX14MASK)];
@@ -245,29 +295,24 @@ static bool fc_rx(MPC5744PFlexCANState *s, const qemu_can_frame *f, int skip)
         if ((mb[1] ^ id) & mask) {
             continue;
         }
-        if (code == CODE_RX_EMPTY) {
-            target = i;
+        /* 45.4.4: without IRMQ the first match wins, free or not */
+        target = i;
+        if (!irmq || code == CODE_RX_EMPTY || (s->serviced & BIT_ULL(i))) {
             break;
         }
-        if (target < 0) {
-            target = i;
-        }
+        /* Not free to receive: the last such match wins if none is free */
     }
     if (target < 0) {
         return false;
     }
 
-    mb = fc_mb(s, target);
-    code = (mb[0] & CS_CODE_MASK) >> CS_CODE_SHIFT;
-    code = code == CODE_RX_EMPTY ? CODE_RX_FULL : CODE_RX_OVERRUN;
-    mb[0] = (code << CS_CODE_SHIFT) | (ext ? CS_IDE | CS_SRR : 0) |
-            (f->can_id & QEMU_CAN_RTR_FLAG ? CS_RTR : 0) |
-            (dlc << CS_DLC_SHIFT) | fc_timer(s);
-    mb[1] = (mb[1] & ~ID_EXT_MASK) | id;
-    mb[2] = ldl_be_p(&f->data[0]);
-    mb[3] = ldl_be_p(&f->data[4]);
-    fc_set_flag(s, target);
-    trace_mpc5744p_flexcan_rx(target, f->can_id, dlc);
+    if (target == s->locked_mb) {
+        /* Wait in the SMB for the unlock; a newer frame replaces it */
+        s->smb = *f;
+        s->smb_pending = true;
+        return true;
+    }
+    fc_move_in(s, target, f);
     return true;
 }
 
@@ -635,6 +680,29 @@ static uint32_t fc_read32(MPC5744PFlexCANState *s, hwaddr addr)
     return s->regs[R(addr)];
 }
 
+/* The lock side effects of a CPU read of the word at @addr */
+static void fc_read_lock(MPC5744PFlexCANState *s, hwaddr addr)
+{
+    int n;
+    uint32_t code;
+
+    if (addr == A_TIMER) {
+        fc_unlock(s);
+        return;
+    }
+    if (addr < A_MB || addr >= A_MB_END || (addr & 0xc) != 0) {
+        return;
+    }
+    n = (addr - A_MB) / 16;
+    if (n != s->locked_mb) {
+        fc_unlock(s);
+    }
+    code = (*fc_mb(s, n) & CS_CODE_MASK) >> CS_CODE_SHIFT;
+    if (code == CODE_RX_FULL || code == CODE_RX_OVERRUN) {
+        s->locked_mb = n;
+    }
+}
+
 static void fc_write32(MPC5744PFlexCANState *s, hwaddr addr, uint32_t val)
 {
     if (addr >= A_END) {
@@ -655,6 +723,16 @@ static void fc_write32(MPC5744PFlexCANState *s, hwaddr addr, uint32_t val)
         s->regs[R(addr)] &= ~val;
         break;
     default:
+        if (addr >= A_MB && addr < A_MB_END && (addr & 0xc) == 0) {
+            int n = (addr - A_MB) / 16;
+
+            /* A C/S write unlocks and cancels a pending move-in */
+            if (n == s->locked_mb) {
+                s->locked_mb = -1;
+                s->smb_pending = false;
+            }
+            s->serviced &= ~BIT_ULL(n);
+        }
         s->regs[R(addr)] = val;
         if (addr >= A_MB && addr < A_MB_END && (addr & 0xc) == 0 &&
             (val & CS_CODE_MASK) >> CS_CODE_SHIFT == CODE_TX_DATA) {
@@ -672,21 +750,28 @@ static bool fc_is_w1c(hwaddr addr)
     return addr == A_ESR1 || addr == A_IFLAG1 || addr == A_IFLAG2;
 }
 
-static uint64_t fc_read(void *opaque, hwaddr addr, unsigned size)
+static MemTxResult fc_read(void *opaque, hwaddr addr, uint64_t *data,
+                           unsigned size, MemTxAttrs attrs)
 {
     MPC5744PFlexCANState *s = opaque;
     uint32_t val = fc_read32(s, addr & ~3);
     unsigned shift = 8 * (4 - size - (addr & 3));
 
-    if ((addr & ~3) == A_ESR1) {
-        /* The error bits report what happened since the last read */
-        s->regs[R(A_ESR1)] &= ~ESR1_ERRORS;
+    if (!attrs.debug) {
+        if ((addr & ~3) == A_ESR1) {
+            /* The error bits report what happened since the last read */
+            s->regs[R(A_ESR1)] &= ~ESR1_ERRORS;
+        }
+        fc_read_lock(s, addr & ~3);
+        fc_update_irq(s);
     }
 
-    return (val >> shift) & MAKE_64BIT_MASK(0, 8 * size);
+    *data = (val >> shift) & MAKE_64BIT_MASK(0, 8 * size);
+    return MEMTX_OK;
 }
 
-static void fc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+static MemTxResult fc_write(void *opaque, hwaddr addr, uint64_t val,
+                            unsigned size, MemTxAttrs attrs)
 {
     MPC5744PFlexCANState *s = opaque;
     hwaddr reg = addr & ~3;
@@ -699,11 +784,12 @@ static void fc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         val = (old & ~mask) | ((val << shift) & mask);
     }
     fc_write32(s, reg, val);
+    return MEMTX_OK;
 }
 
 static const MemoryRegionOps fc_ops = {
-    .read = fc_read,
-    .write = fc_write,
+    .read_with_attrs = fc_read,
+    .write_with_attrs = fc_write,
     .endianness = DEVICE_BIG_ENDIAN,
     .valid = {
         .min_access_size = 1,
@@ -767,6 +853,9 @@ static void fc_reset(DeviceState *dev)
     s->bit_phase = BIT_STOPPED;
     can_bit_reset(&s->node);
     s->tx_mb = -1;
+    s->locked_mb = -1;
+    s->serviced = 0;
+    s->smb_pending = false;
     fc_update_irq(s);
     /* CAN Tx is recessive between frames; the routing is the SIUL2's */
     fc_drive(s, true);
@@ -860,8 +949,8 @@ static int fc_post_load(void *opaque, int version_id)
 
 static const VMStateDescription vmstate_fc = {
     .name = TYPE_MPC5744P_FLEXCAN,
-    .version_id = 3,
-    .minimum_version_id = 3,
+    .version_id = 4,
+    .minimum_version_id = 4,
     .post_load = fc_post_load,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32_ARRAY(regs, MPC5744PFlexCANState,
@@ -869,6 +958,13 @@ static const VMStateDescription vmstate_fc = {
         VMSTATE_BOOL(tx_routed, MPC5744PFlexCANState),
         VMSTATE_BOOL(rx_routed, MPC5744PFlexCANState),
         VMSTATE_BOOL(rx_level, MPC5744PFlexCANState),
+        VMSTATE_INT32(locked_mb, MPC5744PFlexCANState),
+        VMSTATE_UINT64(serviced, MPC5744PFlexCANState),
+        VMSTATE_BOOL(smb_pending, MPC5744PFlexCANState),
+        VMSTATE_UINT32(smb.can_id, MPC5744PFlexCANState),
+        VMSTATE_UINT8(smb.can_dlc, MPC5744PFlexCANState),
+        VMSTATE_UINT8(smb.flags, MPC5744PFlexCANState),
+        VMSTATE_BUFFER(smb.data, MPC5744PFlexCANState),
         VMSTATE_END_OF_LIST()
     },
 };

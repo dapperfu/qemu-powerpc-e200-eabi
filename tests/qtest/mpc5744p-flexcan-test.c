@@ -25,6 +25,7 @@
 #define CAN1        0xFFEC4000
 #define MCR         0x00
 #define CTRL1       0x04
+#define TIMER       0x08
 #define ESR1        0x20
 #define RXMGMASK    0x10
 #define RX14MASK    0x14
@@ -217,12 +218,19 @@ static void test_transfer(void)
     g_assert_cmphex(qtest_readb(qts, CAN1 + MB_D0(4)), ==, 0x11);
     g_assert_cmphex(qtest_readb(qts, CAN1 + MB_D1(4) + 3), ==, 0x88);
 
-    /* A second frame before the buffer is read: overrun */
+    /*
+     * The C/S read above locked the buffer; reading the timer unlocks it,
+     * serviced. Two more frames: the first finds it serviced and leaves it
+     * full, the second overruns it.
+     */
+    rd(qts, CAN1, TIMER);
+    can_send(qts, CAN0, 0, 0, STD(0x123), 1, 0x99000000, 0);
     can_send(qts, CAN0, 0, 0, STD(0x123), 2, 0xAABB0000, 0);
     cs = rd(qts, CAN1, MB_CS(4));
     g_assert_cmphex(CODE(cs), ==, RX_OVERRUN);
     g_assert_cmphex(DLC(cs), ==, 2);
     g_assert_cmphex(rd(qts, CAN1, MB_D0(4)), ==, 0xAABB0000);
+    rd(qts, CAN1, TIMER);
 
     /* An identifier no buffer has is dropped */
     wr(qts, CAN1, IFLAG1, 1 << 4);
@@ -299,6 +307,60 @@ static void test_masks(void)
     wr(qts, CAN1, MCR, MCR_RUN | MCR_IRMQ);
     can_send(qts, CAN0, 0, 0, STD(0x3FF), 0, 0, 0);
     g_assert_cmphex(rd(qts, CAN1, IFLAG1), ==, 1 << 6);
+    qtest_quit(qts);
+}
+
+/*
+ * MPC5744PRM 45.4.6.3 and Table 45-6: a frame into a full buffer that has
+ * been read and unlocked keeps it full; one into a locked buffer waits
+ * for the unlock; with IRMQ an earlier serviced buffer wins over a later
+ * empty one (45.4.4)
+ */
+static void test_lock(void)
+{
+    QTestState *qts = can_start();
+    uint32_t cs;
+
+    wr(qts, CAN1, RXIMR(4), STD(0x7FF));
+    wr(qts, CAN1, MB_ID(4), STD(0x0C0));
+    wr(qts, CAN1, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, RXIMR(5), STD(0x7FF));
+    wr(qts, CAN1, MB_ID(5), STD(0x0C0));
+    wr(qts, CAN1, MB_CS(5), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, MCR, MCR_RUN | MCR_IRMQ);
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    /* Into buffer 4, then serviced: read C/S, data, timer; clear flag */
+    can_send(qts, CAN0, 0, 0, STD(0x0C0), 1, 0x01000000, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(4))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(4)), ==, 0x01000000);
+    rd(qts, CAN1, TIMER);
+    wr(qts, CAN1, IFLAG1, 1 << 4);
+
+    /* Buffer 4 is free to receive again and comes before empty 5 */
+    can_send(qts, CAN0, 0, 0, STD(0x0C0), 1, 0x02000000, 0);
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1), ==, 1 << 4);
+    cs = rd(qts, CAN1, MB_CS(4));
+    g_assert_cmphex(CODE(cs), ==, RX_FULL);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(5))), ==, RX_EMPTY);
+
+    /*
+     * Reading C/S of 5 unlocked 4, serviced: the next frame goes to 4
+     * again, the one after to 5. Lock 5: with neither free, the next
+     * frame is for the last match, 5, and waits in the SMB
+     */
+    can_send(qts, CAN0, 0, 0, STD(0x0C0), 1, 0x03000000, 0);
+    can_send(qts, CAN0, 0, 0, STD(0x0C0), 1, 0x04000000, 0);
+    g_assert_cmphex(rd(qts, CAN1, IFLAG1), ==, (1 << 4) | (1 << 5));
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(5))), ==, RX_FULL);
+    can_send(qts, CAN0, 0, 0, STD(0x0C0), 1, 0x05000000, 0);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(5)), ==, 0x04000000);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(5))), ==, RX_FULL);
+
+    /* The unlock moves it in; 5 was serviced, so it stays full */
+    rd(qts, CAN1, TIMER);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(5))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(5)), ==, 0x05000000);
     qtest_quit(qts);
 }
 
@@ -744,6 +806,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-flexcan/transfer", test_transfer);
     qtest_add_func("/mpc5744p-flexcan/flags", test_flags);
     qtest_add_func("/mpc5744p-flexcan/masks", test_masks);
+    qtest_add_func("/mpc5744p-flexcan/lock", test_lock);
     qtest_add_func("/mpc5744p-flexcan/extended-id", test_extended_id);
     qtest_add_func("/mpc5744p-flexcan/send-after-freeze",
                    test_send_after_freeze);

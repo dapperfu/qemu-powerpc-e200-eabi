@@ -64,6 +64,16 @@ struct MPC5744PFlexCANState {
     bool tx_level;
     int tx_mb;
 
+    /*
+     * Receive buffer lock (MPC5744PRM 45.4.6.3): the locked buffer or -1,
+     * the buffers serviced since their last frame (SRV of Table 45-6) and
+     * a frame waiting in the SMB for the locked buffer
+     */
+    int32_t locked_mb;
+    uint64_t serviced;
+    bool smb_pending;
+    qemu_can_frame smb;
+
     /* Registers as 32-bit words, indexed by offset / 4 */
     uint32_t regs[MPC5744P_FLEXCAN_NUM_REGS];
 };
