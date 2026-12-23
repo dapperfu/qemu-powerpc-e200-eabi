@@ -86,8 +86,16 @@ static void intc_update(MPC5744PINTCState *s)
 static void intc_set_irq(void *opaque, int n, int level)
 {
     MPC5744PINTCState *s = opaque;
+    uint8_t *l = &s->level[MPC5744P_INTC_NUM_SW + n];
 
-    s->level[MPC5744P_INTC_NUM_SW + n] = !!level;
+    /*
+     * A repeated level changes nothing pending; skipping it saves a scan
+     * of all 754 vectors, which FlexPWM edges otherwise pay per IRQ line.
+     */
+    if (*l == !!level) {
+        return;
+    }
+    *l = !!level;
     intc_update(s);
 }
 
