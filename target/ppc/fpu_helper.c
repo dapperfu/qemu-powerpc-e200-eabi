@@ -1281,6 +1281,26 @@ uint32_t HELPER(efssqrt)(CPUPPCState *env, uint32_t a)
     return float32_val(float32_sqrt(make_float32(a), &env->vec_status));
 }
 
+/*
+ * efscfh (e200z4RM 6.3): binary16 in the low half of rB to single,
+ * always exact; Infinity and NaN give pmax or nmax, a denormal a zero of
+ * its sign
+ */
+uint32_t HELPER(efscfh)(CPUPPCState *env, uint32_t b)
+{
+    uint32_t sign = (b & 0x8000) << 16;
+    uint32_t exp = (b >> 10) & 0x1f;
+    uint32_t frac = b & 0x3ff;
+
+    if (exp == 0x1f) {
+        return sign | 0x7f7fffff;
+    }
+    if (exp == 0) {
+        return sign;
+    }
+    return sign | ((exp - 15 + 127) << 23) | (frac << 13);
+}
+
 #define HELPER_SPE_VECTOR_ARITH(name)                                   \
     uint64_t HELPER(ev##name)(CPUPPCState *env, uint64_t op1, uint64_t op2) \
     {                                                                   \

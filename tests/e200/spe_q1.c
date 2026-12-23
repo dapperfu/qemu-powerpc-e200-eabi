@@ -75,6 +75,14 @@ static uint32_t efssqrt(uint32_t a)
     return r;
 }
 
+static uint32_t efscfh(uint32_t a)
+{
+    uint32_t r;
+
+    __asm__ volatile("efscfh %0, %1" : "=r"(r) : "r"(a));
+    return r;
+}
+
 static void test_efs(void)
 {
     /* 1.0f + 2.0f = 3.0f ; 2.0f * 4.0f = 8.0f */
@@ -157,6 +165,17 @@ static void test_efssqrt(void)
     test_end();
 }
 
+static void test_efscfh(void)
+{
+    test_begin("efscfh");
+    /* 1.0, -2.0; the high half of rB is ignored; Infinity gives pmax */
+    CHECK_EQ(efscfh(0x00003c00u), 0x3f800000u);
+    CHECK_EQ(efscfh(0x0000c000u), 0xc0000000u);
+    CHECK_EQ(efscfh(0xdead3c00u), 0x3f800000u);
+    CHECK_EQ(efscfh(0x00007c00u), 0x7f7fffffu);
+    test_end();
+}
+
 int main(void)
 {
     test_efs();
@@ -167,5 +186,6 @@ int main(void)
     test_efsnmadd();
     test_efsnmsub();
     test_efssqrt();
+    test_efscfh();
     return failures;
 }
