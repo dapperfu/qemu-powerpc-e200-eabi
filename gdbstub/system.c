@@ -83,10 +83,20 @@ void gdb_put_buffer(const uint8_t *buf, int len)
     qemu_chr_fe_write_all(&gdbserver_system_state.chr, buf, len);
 }
 
+/* A client is on the gdb chardev */
+static bool gdb_client_open;
+
+bool gdb_holds_stop(void)
+{
+    return gdb_client_open && gdb_first_attached_cpu() &&
+           !gdbserver_state.allow_stop_reply;
+}
+
 static void gdb_chr_event(void *opaque, QEMUChrEvent event)
 {
     int i;
     GDBState *s = (GDBState *) opaque;
+    bool held;
 
     switch (event) {
     case CHR_EVENT_OPENED:
@@ -98,8 +108,20 @@ static void gdb_chr_event(void *opaque, QEMUChrEvent event)
         s->c_cpu = gdb_first_attached_cpu();
         s->g_cpu = s->c_cpu;
 
+        gdb_client_open = true;
         vm_stop(RUN_STATE_PAUSED);
         replay_gdb_attached();
+        break;
+    case CHR_EVENT_CLOSED:
+        /*
+         * A client that goes away without detaching does not leave the
+         * machine stopped for nobody: it goes on as after a detach.
+         */
+        held = gdb_holds_stop();
+        gdb_client_open = false;
+        if (held && !runstate_is_running()) {
+            vm_start();
+        }
         break;
     default:
         break;

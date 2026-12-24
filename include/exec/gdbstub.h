@@ -71,6 +71,19 @@ bool gdbserver_start(const char *port_or_device, Error **errp);
 void gdb_quiet_stop(void);
 
 /**
+ * gdb_holds_stop() - Is the machine stopped for a gdb client?
+ *
+ * True while a client is connected and attached and has been told the
+ * machine stopped (on connecting, at a breakpoint or step, or on its
+ * interrupt) and has not resumed it since. While this is true the
+ * gdbstub drops any packet byte that comes with the VM running, so a
+ * device that restarts the machine on its own schedule must wait for the
+ * client to resume it (system emulation only; the e200 fork's lockstep
+ * harness).
+ */
+bool gdb_holds_stop(void);
+
+/**
  * gdb_feature_builder_init() - Initialize GDBFeatureBuilder.
  * @builder: The builder to be initialized.
  * @feature: The feature to be filled.
