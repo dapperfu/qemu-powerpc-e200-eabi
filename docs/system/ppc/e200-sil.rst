@@ -239,8 +239,8 @@ takes no room in that queue.
   ``from``, ``to`` and ``delay_ns`` as net names. ``rm`` lets go of the
   destination. ACK. ERROR ``bad_request`` when the ends are the same
   net, the jumper is already there, or ``rm`` names none. At most 32
-  jumpers. HELLO ``on_disconnect=hold`` keeps them; releasing the plant
-  drops them.
+  jumpers. They stay when the harness disconnects, including the default
+  release of drives; RESET drops them.
 
 ``CANCEL``
   ``ref``: the ``seq`` of a DRIVE, FAULT or SAMPLE whose time has not
