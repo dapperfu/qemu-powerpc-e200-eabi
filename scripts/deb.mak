@@ -9,6 +9,7 @@
 #   make deb-clean  remove the package and its staging tree (keeps the build)
 #   make local-deb  the same package as "make deb", named
 #                   powerpc-vle-qemu[-tag]~git<YYYYMMDD>.<commit>[.dirty].deb
+#                   LOCAL_DEB_TAG selects one tag when HEAD has several
 #   make local-deb-install
 #                   build that package and run sudo apt install on it
 #   make local-install
@@ -116,11 +117,14 @@ deb-clean:
 	rm -rf $(deb-stage) $(deb-build)/deb-shlibdeps qemu-e200-*.deb
 
 # Same payload as "make deb". The filename comes from scripts/deb-filename.sh.
+# LOCAL_DEB_TAG is separate from DEB_TAG, which "make deb" fills with git describe.
 local-deb:
-	$(MAKE) deb DEB_OUT="$$(DEB_TAG='$(DEB_TAG)' $(deb-src)/scripts/deb-filename.sh '$(deb-src)')"
+	$(MAKE) deb DEB_OUT="$$(DEB_TAG='$(LOCAL_DEB_TAG)' \
+	  $(deb-src)/scripts/deb-filename.sh '$(deb-src)')"
 
 local-deb-install: local-deb
-	deb=$$(DEB_TAG='$(DEB_TAG)' $(deb-src)/scripts/deb-filename.sh '$(deb-src)') && \
+	deb=$$(DEB_TAG='$(LOCAL_DEB_TAG)' \
+	  $(deb-src)/scripts/deb-filename.sh '$(deb-src)') && \
 	test -f "$$deb" || { echo "make local-deb-install: $$deb was not written" >&2; exit 1; } && \
 	sudo apt install "./$$deb"
 
