@@ -261,10 +261,11 @@ takes no room in that queue.
   was cancelled or was refused.
 
 ``PWM_CONFIG``
-  Known to the protocol and refused as ``unsupported``: no timer or PWM
-  *output* is modelled at the pins yet (FlexPWM, eTimer, eMIOS). A PWM
-  driven by the firmware on a GPIO shows as the OBSERVE edges of the pin.
-  An external PWM from the harness uses ``WAVE`` ``square``.
+  Known to the protocol and refused as ``unsupported``. FlexPWM and
+  eTimer already drive their pads when the firmware enables those
+  outputs; eMIOS is not modelled. A PWM driven by the firmware on a GPIO
+  shows as the OBSERVE edges of the pin. An external PWM from the
+  harness uses ``WAVE`` ``square``.
 
 Messages of QEMU
 ----------------
@@ -396,11 +397,12 @@ Disconnecting, reconnecting, backpressure
 
 When the harness goes away, everything it put on the board is let go
 (with ``on_disconnect`` ``hold``, its drives and faults stay), the
-requests waiting for their time and the waves are dropped, and a machine
-in lockstep or strict mode stops. A frame it had half sent and the edges
-of a quantum not yet reported are dropped with the session. A harness
-that connects again starts a new session with HELLO; the machine stays
-stopped until its CONTINUE.
+requests waiting for their time and the waves are dropped. A non-strict
+lockstep session then returns to free running and resumes a paused
+machine. ``sil-strict=on`` still stops on disconnect. A frame it had
+half sent and the edges of a quantum not yet reported are dropped with
+the session. A harness that connects again starts a new session with
+HELLO; a lockstep HELLO stops the machine until its CONTINUE.
 
 QEMU writes every message whole; a harness that reads slowly holds the
 machine up, and nothing is dropped or reordered, in ``events`` and in
@@ -454,15 +456,18 @@ Fidelity limits
   resistor is not modelled.
 - Level translators conduct both ways with no delay; their output drive
   and their 5 V option are not modelled.
-- A pad that a module owns (UART, CAN, ...) shows as ``periph``: the
-  modules send their data through their own host interfaces, not as edges
-  on the pins, and they do not look at the IMCRs.
+- A pad that a module owns (UART, CAN, FlexPWM, eTimer, ...) shows as
+  ``periph``. FlexPWM and eTimer put their output levels on the pads.
+  FlexCAN with a linked ``canbus`` still delivers whole frames on that
+  bus, and also plays classic CAN NRZ bits on TX and RX. UART bytes
+  still go through the host serial interfaces.
 - An ADC input converts the node's voltage against its reference rail as
   an ideal converter, ``uv * 2^bits / vref_uv``, rounded down; an
   undefined node converts as 0.
-- Transceivers, the SBC and the OpenSDA bridge are only as much as their
-  routes, their supply and their idle receiver level: no bus timing, no
-  SBC watchdog or SPI registers.
+- Transceivers, the SBC and the OpenSDA bridge follow their routes and
+  supply. With a linked ``canbus``, CAN RX follows the NRZ bits of that
+  bus; otherwise the receiver idles recessive. There is no SBC watchdog
+  or SPI register model.
 
 UARTs and CAN
 -------------
@@ -471,7 +476,10 @@ The UARTs and CAN are not on the harness. They have host interfaces of
 their own: ``-serial`` for the LINFlexD the board wires to OpenSDA and to
 its LIN transceiver, and the ``canbusN`` machine properties for FlexCAN
 (:doc:`devkit-mpc5744p`, :doc:`../devices/can`). The board connects them
-only where the netlist routes them to a powered transceiver.
+only where the netlist routes them to a powered transceiver. With
+``canbus`` linked, frames stay whole on that bus and the TX and RX pads
+also carry the classic CAN bit stream, at 500 kbit/s until firmware
+writes CTRL1.
 
 The usual CAN form is a SocketCAN interface name on ``canbusN``. QEMU
 creates the bus and ``can-host-socketcan``. Use a real ``canN`` when you
