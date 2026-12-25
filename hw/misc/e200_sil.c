@@ -28,6 +28,8 @@
  * mode the machine does not start before the harness has said HELLO with
  * the right netlist hash and its first CONTINUE, and it stops when the
  * harness goes away: no run goes on with values nobody put on the pins.
+ * Without strict mode, a lockstep disconnect drops the session, returns
+ * to free running and resumes a paused machine.
  *
  * A connected harness blocks migration and snapshots: its session is a
  * live connection. Without one, the little the bridge keeps across
@@ -2585,18 +2587,28 @@ static void sil_event(void *opaque, QEMUChrEvent event)
         sil_drop_batch(s);
         /*
          * Unplugging the harness: by default let go of everything it put
-         * on the board. HELLO on_disconnect=hold keeps the drives. A
-         * machine in lockstep or strict mode stays stopped until a
-         * harness says HELLO again.
+         * on the board. HELLO on_disconnect=hold keeps the drives.
+         *
+         * Purpose: Resume a non-strict machine after a lockstep session.
+         * Rationale: Leaving mode lockstep kept QMP cont from running, so
+         *   a SIL session that ended left the firmware stopped.
+         * Constraints: sil-strict=on still stops on disconnect.
+         * Reference: plans/20261225_110320_qemu-sil-pad-fixes.md
          */
         if (s->running || s->held) {
             s->running = false;
             s->held = false;
             timer_del(&s->run_timer);
         }
-        if ((s->mode == E200_SIL_LOCKSTEP || s->strict) &&
-            runstate_is_running()) {
-            vm_stop(RUN_STATE_PAUSED);
+        if (s->strict) {
+            if (runstate_is_running()) {
+                vm_stop(RUN_STATE_PAUSED);
+            }
+        } else if (s->mode == E200_SIL_LOCKSTEP) {
+            s->mode = E200_SIL_FREE;
+            if (!runstate_is_running()) {
+                vm_start();
+            }
         }
         if (s->on_disconnect == E200_SIL_DISCONNECT_HOLD) {
             /* Drop deferred requests and stop waves; keep net drives and jumpers. */
