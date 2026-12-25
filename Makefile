@@ -27,6 +27,7 @@ quiet-@ = $(if $(V),,@)
 quiet-command = $(quiet-@)$(call quiet-command-run,$1,$2,$3)
 
 UNCHECKED_GOALS := TAGS gtags cscope ctags dist deb deb-clean \
+    local-deb local-deb-install local-install local-uninstall \
     help check-help print-% \
     docker docker-% lcitool-refresh vm-help vm-test vm-build-% \
     qemu-sil check-qemu-sil qemu-sil-clippy qemu-sil-clean
@@ -316,6 +317,10 @@ help:
 	$(call print-help,distclean,Remove all generated files)
 	$(call print-help,dist,Build a distributable tarball)
 	$(call print-help,deb,Build a Debian package that installs to /opt/e200-toolchain)
+	$(call print-help,local-deb,Build that package with the packaging-rule filename)
+	$(call print-help,local-deb-install,Build the local-deb package and sudo apt install it)
+	$(call print-help,local-install,Copy qemu-system-e200 to ~/.local/bin)
+	$(call print-help,local-uninstall,Remove qemu-system-e200 from ~/.local/bin)
 	@echo  ''
 	@echo  'Linux-user targets:'
 	$(call print-help,update-linux-vdso,Build linux-user vdso images)
