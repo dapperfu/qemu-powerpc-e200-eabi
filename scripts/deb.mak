@@ -7,9 +7,17 @@
 #   make deb        build qemu-system-e200 and write
 #                   qemu-e200-<branch>.<git tag>[+dirty].deb
 #   make deb-clean  remove the package and its staging tree (keeps the build)
+#   make local-deb  the same package as "make deb", named
+#                   powerpc-vle-qemu[-tag]~git<YYYYMMDD>.<commit>[.dirty].deb
+#   make local-deb-install
+#                   build that package and run sudo apt install on it
+#   make local-install
+#                   copy qemu-system-e200 to ~/.local/bin
+#   make local-uninstall
+#                   remove qemu-system-e200 from ~/.local/bin
 #
-# Both work from the source tree without a configured build: "make deb"
-# configures its own build directory, $(DEB_BUILD).
+# These work from the source tree without a configured build: "make deb"
+# and "make local-deb" configure their own build directory, $(DEB_BUILD).
 #
 # The package holds qemu-system-e200 and the firmware it loads. It installs
 # to /opt/e200-toolchain, the prefix that holds everything for the e200:
@@ -61,7 +69,7 @@ deb-git-dirty := $(shell git -C $(deb-src) diff --quiet HEAD 2>/dev/null \
 DEB_VERSION ?= $(shell cat $(deb-src)/VERSION)$(if \
 	$(deb-git-stamp),~git$(deb-git-stamp)$(deb-git-dirty))
 
-.PHONY: deb deb-clean
+.PHONY: deb deb-clean local-deb local-deb-install local-install local-uninstall
 deb:
 	mkdir -p $(deb-build)
 	cd $(deb-build) && $(deb-src)/configure \
@@ -106,3 +114,32 @@ deb:
 
 deb-clean:
 	rm -rf $(deb-stage) $(deb-build)/deb-shlibdeps qemu-e200-*.deb
+
+# Same payload as "make deb". The filename comes from scripts/deb-filename.sh.
+local-deb:
+	$(MAKE) deb DEB_OUT="$$(DEB_TAG='$(DEB_TAG)' $(deb-src)/scripts/deb-filename.sh '$(deb-src)')"
+
+local-deb-install: local-deb
+	deb=$$(DEB_TAG='$(DEB_TAG)' $(deb-src)/scripts/deb-filename.sh '$(deb-src)') && \
+	test -f "$$deb" || { echo "make local-deb-install: $$deb was not written" >&2; exit 1; } && \
+	sudo apt install "./$$deb"
+
+# Copy only the emulator. Firmware stays where the existing build put it.
+local-install:
+	@if [ ! -x "$(deb-build)/qemu-system-e200" ]; then \
+	  mkdir -p $(deb-build) && \
+	  cd $(deb-build) && $(deb-src)/configure \
+	    --prefix=$(DEB_PREFIX) \
+	    --target-list=e200-softmmu \
+	    --without-default-features \
+	    --enable-system --enable-tcg --enable-fdt \
+	    --disable-debug-tcg --enable-strip \
+	    "--with-pkgversion=$(DEB_NAME) $(DEB_VERSION)" \
+	    $(DEB_CONFIGURE_ARGS) && \
+	  $(MAKE) -C $(deb-build) \
+	    $(if $(filter -j%,$(MAKEFLAGS)),,-j$(DEB_JOBS)); \
+	fi
+	install -D -m 755 $(deb-build)/qemu-system-e200 $(HOME)/.local/bin/qemu-system-e200
+
+local-uninstall:
+	rm -f $(HOME)/.local/bin/qemu-system-e200
