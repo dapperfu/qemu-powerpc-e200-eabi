@@ -1041,6 +1041,38 @@ static void test_strict(void)
     harness_free(h);
 }
 
+/*
+ * Purpose: Check that a non-strict lockstep disconnect lets the machine run.
+ * Rationale: HELLO lockstep pauses the VM. Leaving it paused after the
+ *   harness goes away stopped firmware that was only using SIL for a while.
+ * Constraints: sil-strict=on still expects paused; test_strict covers that.
+ * Reference: plans/20261225_110320_qemu-sil-pad-fixes.md
+ */
+static void test_lockstep_disconnect_resume(void)
+{
+    Harness *h = harness_new("");
+    g_autofree char *paused = NULL;
+    g_autofree char *after = NULL;
+    QDict *msg;
+    int i;
+
+    harness_ready(h, ",\"mode\":\"lockstep\",\"quantum_ns\":1000");
+    msg = harness_recv(h, "SYNC");
+    qobject_unref(msg);
+    paused = runstate(h->qts);
+    g_assert_cmpstr(paused, ==, "paused");
+
+    close(h->fd);
+    after = runstate(h->qts);
+    for (i = 0; i < 3000 && strcmp(after, "running"); i++) {
+        g_free(after);
+        g_usleep(1000);
+        after = runstate(h->qts);
+    }
+    g_assert_cmpstr(after, ==, "running");
+    harness_free(h);
+}
+
 /* A frame that is not one gives bad_json, and the stream goes on */
 static void expect_bad_frame(Harness *h, const void *buf, size_t len,
                              const char *code)
@@ -1758,6 +1790,8 @@ int main(int argc, char **argv)
     qtest_add_func("/devkit-mpc5744p-sil/lockstep", test_lockstep);
     qtest_add_func("/devkit-mpc5744p-sil/batch", test_batch);
     qtest_add_func("/devkit-mpc5744p-sil/strict", test_strict);
+    qtest_add_func("/devkit-mpc5744p-sil/lockstep-disconnect-resume",
+                   test_lockstep_disconnect_resume);
     qtest_add_func("/devkit-mpc5744p-sil/framing", test_framing);
     qtest_add_func("/devkit-mpc5744p-sil/fields", test_fields);
     qtest_add_func("/devkit-mpc5744p-sil/disconnect-midframe",
