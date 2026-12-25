@@ -3,7 +3,8 @@
  *
  * e200 fork only (github.com/dapperfu/qemu, branch e200-vle-mpc5744p).
  * Written with AI assistance; under docs/devel/code-provenance.rst it must
- * never be submitted to upstream QEMU. Plan: plans/qemu-mpc5744p.md, T4.
+ * never be submitted to upstream QEMU. Plan: plans/qemu-mpc5744p.md, T4,
+ * and plans/20261225_110320_qemu-sil-pad-fixes.md.
  *
  * Expected values come from MPC5744PRM Rev. 6 chapter 37 (modes, message
  * buffer codes, receive masks, flags). CAN_0 and CAN_1 share one can-bus.
@@ -71,6 +72,7 @@
 #define SIUL2       0xFFFC0000
 #define MSCR(n)     (SIUL2 + 0x240 + 4 * (n))
 #define IMCR(n)     (SIUL2 + 0xA40 + 4 * (n))
+#define GPDI(n)     (SIUL2 + 0x1500 + (n))
 #define MSCR_OBE    0x02000000
 #define MSCR_IBE    0x00080000
 #define CAN0_TXD    16
@@ -1065,6 +1067,65 @@ static void test_byte_writes(void)
     qtest_quit(qts);
 }
 
+/*
+ * Purpose: Check pad NRZ while canbus still delivers whole frames.
+ * Rationale: SIL captures look at PB0 and PB1. With canbus linked those
+ *   pads used to stay recessive even though the frame reached the bus.
+ * Constraints: CTRL1 is still 0, so the bit time is 2000 ns.
+ * Reference: plans/20261225_110320_qemu-sil-pad-fixes.md
+ */
+static int count_edges_u8(QTestState *qts, bool tx, int nbits)
+{
+    int i, edges = 0;
+    int prev = -1;
+
+    for (i = 0; i < nbits; i++) {
+        int level = tx ? pad_drive(qts, CAN0_TXD) :
+                    qtest_readb(qts, GPDI(CAN0_RXD));
+
+        if (prev >= 0 && level != prev) {
+            edges++;
+        }
+        prev = level;
+        qtest_clock_step(qts, 2000);
+    }
+    return edges;
+}
+
+static void test_canbus_pad_bits(void)
+{
+    QTestState *qts = can_start();
+    int tx_edges, rx_edges;
+
+    wr(qts, CAN1, MB_ID(4), STD(0x123));
+    wr(qts, CAN1, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, MCR, MCR_RUN);
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    /* Idle: TX recessive on PB0, RX recessive on PB1 */
+    g_assert_cmphex(pad_drive(qts, CAN0_TXD), ==, DRIVE_MODULE | DRIVE_HIGH);
+    g_assert_cmphex(qtest_readb(qts, GPDI(CAN0_RXD)), ==, 1);
+
+    can_send(qts, CAN0, 0, 0, STD(0x123), 1, 0x5A000000, 0);
+    /* Whole frame still reaches the other controller at once */
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(0))), ==, TX_INACTIVE);
+    g_assert_cmphex(CODE(rd(qts, CAN1, MB_CS(4))), ==, RX_FULL);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(4)), ==, 0x5A000000);
+
+    tx_edges = count_edges_u8(qts, true, 80);
+    g_assert_cmpint(tx_edges, >, 4);
+
+    /* A later frame from CAN1 is a bus frame on CAN0 RX, PB1 */
+    rd(qts, CAN1, TIMER);
+    wr(qts, CAN0, MB_ID(5), STD(0x321));
+    wr(qts, CAN0, MB_CS(5), CS(RX_EMPTY, 0));
+    can_send(qts, CAN1, 0, 0, STD(0x321), 1, 0xA5000000, 0);
+    g_assert_cmphex(CODE(rd(qts, CAN0, MB_CS(5))), ==, RX_FULL);
+    rx_edges = count_edges_u8(qts, false, 80);
+    g_assert_cmpint(rx_edges, >, 4);
+    qtest_quit(qts);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1081,6 +1142,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-flexcan/byte-writes", test_byte_writes);
     qtest_add_func("/mpc5744p-flexcan/pins", test_pins);
     qtest_add_func("/mpc5744p-flexcan/candump-log", test_candump_log);
+    qtest_add_func("/mpc5744p-flexcan/canbus-pad-bits", test_canbus_pad_bits);
     qtest_add_func("/mpc5744p-flexcan/bits/receive", test_bits_receive);
     qtest_add_func("/mpc5744p-flexcan/bits/transmit", test_bits_transmit);
     qtest_add_func("/mpc5744p-flexcan/bits/arbitration",
