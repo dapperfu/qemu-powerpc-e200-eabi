@@ -65,6 +65,12 @@ connected at a time.
   goes on with levels that nobody put on the pins. Conformance tests use
   strict mode.
 
+``speed`` (QOM ``/machine/sil-bridge``, QMP ``qom-set``)
+  ``max`` runs as fast as the host allows (``icount`` sleep off). A
+  positive multiplier restores wall-clock pacing when it is 1, and
+  otherwise runs without that wait. The change takes effect without
+  restarting QEMU.
+
 ``sil-sync-timeout-ms=N``
   An ERROR ``timeout`` when the harness leaves a SYNC unanswered this
   long, in host time. The machine stays stopped: lockstep never goes on
