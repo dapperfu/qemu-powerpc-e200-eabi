@@ -35,10 +35,11 @@ commit=$(git -C "$repo" rev-parse --verify HEAD 2>/dev/null) ||
     fail "Git metadata is missing: HEAD is not a commit"
 
 short=$(printf '%s' "$commit" | cut -c1-12 | tr 'A-F' 'a-f')
+if [ ${#short} -ne 12 ]; then
+    fail "Git metadata is missing: HEAD is not a hex object id"
+fi
 case "$short" in
-    [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
-        ;;
-    *)
+    *[!0-9a-f]*)
         fail "Git metadata is missing: HEAD is not a hex object id"
         ;;
 esac
@@ -62,7 +63,8 @@ if [ -n "${DEB_TAG:-}" ]; then
 elif [ -n "$tags" ]; then
     n=$(printf '%s\n' "$tags" | grep -c .)
     if [ "$n" -gt 1 ]; then
-        fail "several tags point at HEAD; set DEB_TAG to one of: $(printf '%s' "$tags" | tr '\n' ' ')"
+        listed=$(printf '%s' "$tags" | tr '\n' ' ')
+        fail "several tags point at HEAD; set DEB_TAG to one of: $listed"
     fi
     tag=$tags
 fi
