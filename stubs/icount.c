@@ -30,3 +30,11 @@ void icount_notify_exit(void)
 {
     abort();
 }
+void icount_set_sleep(bool sleep)
+{
+    (void)sleep;
+}
+bool icount_get_sleep(void)
+{
+    return true;
+}

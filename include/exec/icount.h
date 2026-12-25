@@ -65,6 +65,10 @@ int64_t icount_to_ns(int64_t icount);
  */
 bool icount_configure(QemuOpts *opts, Error **errp);
 
+/* Runtime pacing: sleep=off is "max"; sleep=on restores wall-clock wait. */
+void icount_set_sleep(bool sleep);
+bool icount_get_sleep(void);
+
 /* used by tcg vcpu thread to calc icount budget */
 int64_t icount_round(int64_t count);
 

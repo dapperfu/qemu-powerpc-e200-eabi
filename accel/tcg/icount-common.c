@@ -458,11 +458,7 @@ bool icount_configure(QemuOpts *opts, Error **errp)
         return false;
     }
 
-    icount_sleep = sleep;
-    if (icount_sleep) {
-        timers_state.icount_warp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL_RT,
-                                         icount_timer_cb, NULL);
-    }
+    icount_set_sleep(sleep);
 
     icount_align_option = align;
 
@@ -508,4 +504,18 @@ void icount_notify_exit(void)
         qemu_cpu_kick(current_cpu);
         qemu_clock_notify(QEMU_CLOCK_VIRTUAL);
     }
+}
+
+void icount_set_sleep(bool sleep)
+{
+    icount_sleep = sleep;
+    if (icount_sleep && !timers_state.icount_warp_timer) {
+        timers_state.icount_warp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL_RT,
+                                         icount_timer_cb, NULL);
+    }
+}
+
+bool icount_get_sleep(void)
+{
+    return icount_sleep;
 }
