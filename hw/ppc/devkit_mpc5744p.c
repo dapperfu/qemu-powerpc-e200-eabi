@@ -26,7 +26,9 @@
  *            through J174, under the same conditions. canbus1 and canbus2
  *            are CAN_1 and CAN_2, which the board brings to its headers
  *            without a transceiver: a can-bus there stands for one the
- *            harness wires to those pins. Each bus takes
+ *            harness wires to those pins. Whole frames stay on the
+ *            can-bus; the same classic frames also appear as NRZ bits
+ *            on the TX and RX pads. Each bus takes
  *            can-host-socketcan (if=can0 or if=vcan0) and can-host-candump
  *            (a candump log); see docs/system/devices/can.rst
  *   RGB LED  D7, PC11 red, PC12 green, PC13 blue, cathodes through 270 ohm,
@@ -127,6 +129,7 @@ typedef struct DevkitMPC5744PMachineState {
     CanBusState *canbus[MPC5744P_NUM_FLEXCAN];
     FlexRayBusState *flexraybus0;
     int fccu_eout[2];       /* part drives of FCCU_F0, FCCU_F1 */
+    int can_rx_drv[MPC5744P_NUM_FLEXCAN]; /* part drives of CAN RX pads */
 } DevkitMPC5744PMachineState;
 
 DECLARE_INSTANCE_CHECKER(DevkitMPC5744PMachineState, DEVKIT_MPC5744P_MACHINE,
@@ -199,6 +202,64 @@ static bool devkit_on_sbc(DevkitMPC5744PMachineState *dms, const char *j)
 {
     return dms->ext_12v &&
            !strcmp(e200_board_jumper(&dms->board, j), "1-3+2-4");
+}
+
+/*
+ * Purpose: Put linked-canbus NRZ bits on the board CAN RX nets.
+ * Rationale: The SBC transceiver only idled RX recessive, so pad:PB1
+ *   never showed a frame. FlexCAN now plays the bus bits on rx-bus;
+ *   this drive puts them on PB1, PA15 and PF15.
+ * Constraints: Only while that FlexCAN has a canbus. CAN0 also needs
+ *   the SBC transceiver idle drive turned off, or the two drivers fight.
+ * Reference: plans/20261225_110320_qemu-sil-pad-fixes.md
+ */
+static void devkit_can_rx_bus(void *opaque, int n, int level)
+{
+    DevkitMPC5744PMachineState *dms = opaque;
+    E200BoardDrive d = { .kind = E200_BOARD_DRIVE_STRONG, .value = !!level };
+
+    e200_board_part_drive(&dms->board, dms->can_rx_drv[n], &d);
+}
+
+/* Default CAN RX pads: PB1, PA15, PF15 (MPC5744PRM Table 4-9) */
+static const uint8_t devkit_can_rx_pad[MPC5744P_NUM_FLEXCAN] = { 17, 15, 95 };
+
+static void devkit_wire_can_rx_bits(DevkitMPC5744PMachineState *dms)
+{
+    const E200BoardDesc *desc = dms->board.desc;
+    int i, x;
+
+    for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
+        int net;
+        E200BoardDrive idle = {
+            .kind = E200_BOARD_DRIVE_STRONG,
+            .value = 1,
+        };
+
+        if (!dms->canbus[i] || (i == 0 && !devkit_on_sbc(dms, "J174"))) {
+            continue;
+        }
+        net = devkit_pad_net(dms, devkit_can_rx_pad[i]);
+        if (net < 0) {
+            continue;
+        }
+        dms->can_rx_drv[i] = e200_board_add_part_drive(&dms->board, net,
+                                                       "FlexCAN RX");
+        e200_board_part_drive(&dms->board, dms->can_rx_drv[i], &idle);
+        qdev_connect_gpio_out_named(DEVICE(&dms->soc.flexcan[i]),
+                                    MPC5744P_FLEXCAN_RX_BUS, 0,
+                                    qemu_allocate_irq(devkit_can_rx_bus,
+                                                      dms, i));
+        for (x = 0; x < desc->num_xcvrs; x++) {
+            const E200BoardXcvr *xcvr = &desc->xcvrs[x];
+
+            if (xcvr->bus == E200_BOARD_BUS_CAN &&
+                !strcmp(xcvr->pin, "RXD") &&
+                e200_board_joined(&dms->board, xcvr->net, net)) {
+                e200_board_set_xcvr_idle(&dms->board, x, false);
+            }
+        }
+    }
 }
 
 /* -drive if=pflash: a raw image of the code flash from 0x00F98000 */
@@ -362,6 +423,7 @@ static void devkit_mpc5744p_init(MachineState *machine)
                              OBJECT(dms->flexraybus0), &error_fatal);
     sysbus_realize(SYS_BUS_DEVICE(soc), &error_fatal);
     e200_board_wire_siul2(&dms->board, &dms->soc.siul2);
+    devkit_wire_can_rx_bits(dms);
     for (i = 0; i < 2; i++) {
         g_autofree char *net = g_strdup_printf("FCCU_F%d", i);
 
