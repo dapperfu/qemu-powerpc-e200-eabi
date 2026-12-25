@@ -670,6 +670,7 @@ static bool sil_parse_count(E200SILState *s, const QDict *req, int64_t seq,
 
 static void sil_wire_follow(E200SILState *s, int net);
 static void sil_wire_drop(E200SILState *s);
+static void sil_wire_copy(E200SILState *s, const E200SILWire *w);
 
 static void sil_board_event(void *opaque, const E200BoardEvent *ev)
 {
@@ -1497,7 +1498,6 @@ static void sil_release_plant(E200SILState *s)
     int i;
 
     sil_drop_schedule(s);
-    sil_wire_drop(s);
     for (i = 0; i < E200_SIL_MAX_NCF; i++) {
         if (s->ncf_held[i / 64] & (1ull << (i % 64))) {
             sil_set_ncf(s, i, false);
@@ -1510,6 +1510,10 @@ static void sil_release_plant(E200SILState *s)
         if (s->board->fault[i] != E200_BOARD_FAULT_NONE) {
             e200_board_set_fault(s->board, i, E200_BOARD_FAULT_NONE);
         }
+    }
+    /* Jumpers stay: recopy whatever the source nets are now */
+    for (i = 0; i < (int)s->num_wires; i++) {
+        sil_wire_copy(s, &s->wires[i]);
     }
 }
 
@@ -2339,6 +2343,7 @@ static void sil_op_reset(E200SILState *s, const QDict *req, int64_t seq)
     }
     /* The plant goes back to nothing plugged in, then the board resets */
     sil_release_plant(s);
+    sil_wire_drop(s);
     s->reset_pending = true;
     s->reset_seq = seq;
     qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
