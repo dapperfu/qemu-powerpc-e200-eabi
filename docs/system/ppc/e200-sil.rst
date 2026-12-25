@@ -230,6 +230,18 @@ takes no room in that queue.
   would come after the last virtual time there is (2^63 - 1 ns) is ERROR
   ``out_of_range``.
 
+``WIRE``
+  A jumper the bridge keeps: the level of ``from`` is copied onto ``to``
+  in virtual time. ``op`` is ``add``, ``list`` or ``rm``. ``add`` and
+  ``rm`` take ``from`` and ``to`` (a pad, net or connector). ``add``
+  takes optional ``delay_ns`` (default 0): the copy lands that many
+  nanoseconds later. ``list`` returns ACK with ``wires``, each with
+  ``from``, ``to`` and ``delay_ns`` as net names. ``rm`` lets go of the
+  destination. ACK. ERROR ``bad_request`` when the ends are the same
+  net, the jumper is already there, or ``rm`` names none. At most 32
+  jumpers. HELLO ``on_disconnect=hold`` keeps them; releasing the plant
+  drops them.
+
 ``CANCEL``
   ``ref``: the ``seq`` of a DRIVE, FAULT or SAMPLE whose time has not
   come, or of a WAVE that is scheduled or playing. At once (``t`` is
