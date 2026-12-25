@@ -47,7 +47,7 @@ New files get a header that they belong to the e200 fork and are not upstream QE
 
 ## TODOs
 
-- [ ] Add `scripts/deb-filename.sh` that emits the packaging.md name for `powerpc-vle-qemu`
+- [x] Add `scripts/deb-filename.sh` that emits the packaging.md name for `powerpc-vle-qemu`
 - [ ] Add `scripts/test-deb-filename.sh` for the four names, ancestor tag, multi-tag, and missing Git
 - [ ] Add `local-deb`, `local-deb-install`, `local-install`, and `local-uninstall` in `scripts/deb.mak`
 - [ ] Expose the new targets in `Makefile` `UNCHECKED_GOALS` and `help`
