@@ -51,4 +51,4 @@ New files get a header that they belong to the e200 fork and are not upstream QE
 - [x] Add `scripts/test-deb-filename.sh` for the four names, ancestor tag, multi-tag, and missing Git
 - [x] Add `local-deb`, `local-deb-install`, `local-install`, and `local-uninstall` in `scripts/deb.mak`
 - [x] Expose the new targets in `Makefile` `UNCHECKED_GOALS` and `help`
-- [ ] Run the filename shell tests and a dry check of the new Makefile targets
+- [x] Run the filename shell tests and a dry check of the new Makefile targets
