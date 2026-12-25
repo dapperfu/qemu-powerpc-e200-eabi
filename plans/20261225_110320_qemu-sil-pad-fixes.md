@@ -76,5 +76,5 @@ Update `docs/system/ppc/e200-sil.rst`: PWM/eTimer pad outputs exist; CAN pads ca
 - [x] Add FlexCAN qtests for pad bits with canbus linked, TX to the bus and RX onto the pad
 - [x] After the gdb-stop tree is clean, resume a non-strict machine on lockstep disconnect and leave strict mode paused
 - [x] Add a SIL qtest that non-strict lockstep disconnect leaves query-status running
-- [ ] Update e200-sil.rst for PWM/eTimer pads, CAN pad bits, and lockstep disconnect resume
+- [x] Update e200-sil.rst for PWM/eTimer pads, CAN pad bits, and lockstep disconnect resume
 - [ ] Run checkpatch, e200-softmmu and ppc-softmmu builds, check-qtest-e200, check-qtest-ppc, and tests/e200 check plus check-devkit
