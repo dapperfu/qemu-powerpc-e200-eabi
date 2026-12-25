@@ -66,8 +66,12 @@
  * Two ways onto a bus:
  *   - with "canbus" linked to a can-bus, frames are whole: one is on the
  *     bus as soon as it is written, with no arbitration, bit timing or
- *     error, and CAN Tx stays recessive. Frames on the bus while CAN Rx
- *     comes from no pad are lost;
+ *     error. The same classic frames are also played as NRZ bits on CAN
+ *     Tx and on "rx-bus", so a pad capture sees the bit stream. CTRL1
+ *     still at its reset value 0 uses 500 kbit/s; after firmware writes
+ *     CTRL1 the bit time is the CTRL1 timing. Frames on the bus while
+ *     CAN Rx comes from no pad are lost to the controller; the pad bits
+ *     still play;
  *   - without, the frames are bits on the pins (45.4.8.4): CTRL1
  *     PRESDIV, PROPSEG, PSEG1, PSEG2 and RJW give the bit time and the
  *     sample point from CAN_CLK, the oscillator (CLKSRC 0, "xosc-hz") or
@@ -103,6 +107,8 @@
 #include "hw/core/qdev-properties.h"
 #include "migration/vmstate.h"
 #include "trace.h"
+
+static void fc_drive(MPC5744PFlexCANState *s, bool level);
 
 #define A_MCR       0x00
 #define A_CTRL1     0x04
@@ -315,6 +321,118 @@ static FcBitTiming fc_bit_timing(MPC5744PFlexCANState *s)
     t.sample = muldiv64(presdiv * sample_tq, NANOSECONDS_PER_SECOND, hz);
     t.rjw = muldiv64(presdiv * MIN(rjw, pseg2), NANOSECONDS_PER_SECOND, hz);
     return t;
+}
+
+/*
+ * Purpose: Play classic CAN NRZ on the pads while canbus keeps whole frames.
+ * Rationale: With canbus linked the controller used to leave CAN Tx
+ *   recessive, so a pad capture saw no bits. Whole frames still go to
+ *   the host bus; the same frames are also serialized onto the pins.
+ * Constraints: CAN FD is dropped. CTRL1 at reset uses 500 kbit/s.
+ * Reference: plans/20261225_110320_qemu-sil-pad-fixes.md
+ */
+static int64_t fc_mirror_bit_ns(MPC5744PFlexCANState *s)
+{
+    if (s->regs[R(A_CTRL1)] == 0) {
+        return 2000;
+    }
+    return MAX(fc_bit_timing(s).bit, 1);
+}
+
+static void fc_mirror_drive(MPC5744PFlexCANState *s, bool rec, bool tx)
+{
+    qemu_set_irq(s->rx_bus, rec);
+    if (tx) {
+        fc_drive(s, rec);
+    }
+}
+
+static uint16_t fc_mirror_build(const qemu_can_frame *f, uint8_t *out)
+{
+    uint8_t plain[CAN_BIT_MAX_PLAIN];
+    size_t nplain = can_bit_encode(f, plain);
+    size_t n = can_bit_stuff(plain, nplain, out);
+    int i;
+
+    out[n++] = 1;   /* CRC delimiter */
+    out[n++] = 0;   /* ACK slot: the can-bus already delivered the frame */
+    out[n++] = 1;   /* ACK delimiter */
+    for (i = 0; i < 7; i++) {
+        out[n++] = 1;
+    }
+    for (i = 0; i < 3; i++) {
+        out[n++] = 1;
+    }
+    return n;
+}
+
+static void fc_mirror_idle(MPC5744PFlexCANState *s)
+{
+    timer_del(s->mirror_timer);
+    s->mirror_len = 0;
+    s->mirror_pos = 0;
+    s->mirror_count = 0;
+    s->mirror_head = 0;
+    s->mirror_driving_tx = false;
+    fc_drive(s, true);
+    qemu_set_irq(s->rx_bus, 1);
+}
+
+static void fc_mirror_start(MPC5744PFlexCANState *s)
+{
+    qemu_can_frame f;
+    bool tx;
+
+    if (!s->canbus || s->mirror_len || !s->mirror_count) {
+        return;
+    }
+    f = s->mirror_q[s->mirror_head];
+    tx = s->mirror_tx[s->mirror_head];
+    s->mirror_head = (s->mirror_head + 1) % ARRAY_SIZE(s->mirror_q);
+    s->mirror_count--;
+    s->mirror_len = fc_mirror_build(&f, s->mirror_bits);
+    s->mirror_pos = 0;
+    s->mirror_driving_tx = tx;
+    fc_mirror_drive(s, s->mirror_bits[0], tx);
+    timer_mod_ns(s->mirror_timer,
+                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + fc_mirror_bit_ns(s));
+}
+
+static void fc_mirror_timer(void *opaque)
+{
+    MPC5744PFlexCANState *s = opaque;
+
+    s->mirror_pos++;
+    if (s->mirror_pos >= s->mirror_len) {
+        s->mirror_len = 0;
+        s->mirror_driving_tx = false;
+        fc_drive(s, true);
+        qemu_set_irq(s->rx_bus, 1);
+        fc_mirror_start(s);
+        return;
+    }
+    fc_mirror_drive(s, s->mirror_bits[s->mirror_pos], s->mirror_driving_tx);
+    timer_mod_ns(s->mirror_timer,
+                 qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + fc_mirror_bit_ns(s));
+}
+
+static void fc_mirror_enqueue(MPC5744PFlexCANState *s,
+                              const qemu_can_frame *f, bool transmitting)
+{
+    uint8_t slot;
+
+    if (!s->canbus || (f->can_id & QEMU_CAN_ERR_FLAG) ||
+        (f->flags & QEMU_CAN_FRMF_TYPE_FD)) {
+        return;
+    }
+    if (s->mirror_count == ARRAY_SIZE(s->mirror_q)) {
+        return;
+    }
+    slot = (s->mirror_head + s->mirror_count) % ARRAY_SIZE(s->mirror_q);
+    s->mirror_q[slot] = *f;
+    s->mirror_tx[slot] = transmitting;
+    s->mirror_count++;
+    fc_mirror_start(s);
 }
 
 /* Bit times since boot: the free running timer counts nominal bits */
@@ -955,6 +1073,9 @@ static void fc_tx(MPC5744PFlexCANState *s, int n)
     fc_ecc_tx_move(s, n, &f);
     if (!fc_loopback(s)) {
         can_bus_client_send(&s->bus_client, &f, 1);
+    }
+    if (s->canbus) {
+        fc_mirror_enqueue(s, &f, true);
     }
     fc_tx_done(s, n, &f);
 }
@@ -1732,10 +1853,6 @@ static ssize_t fc_receive(CanBusClientState *client,
     if (!fc_running(s)) {
         return 0;
     }
-    if (!s->rx_routed) {
-        /* CAN Rx comes from no pad: the frames are lost */
-        return frames_cnt;
-    }
     for (i = 0; i < frames_cnt; i++) {
         if (frames[i].can_id & QEMU_CAN_ERR_FLAG ||
             frames[i].flags & QEMU_CAN_FRMF_TYPE_FD) {
@@ -1743,6 +1860,11 @@ static ssize_t fc_receive(CanBusClientState *client,
         }
         if (fc_loopback(s)) {
             continue;   /* loop-back ignores the bus (45.4.10) */
+        }
+        fc_mirror_enqueue(s, &frames[i], false);
+        if (!s->rx_routed) {
+            /* CAN Rx comes from no pad: the frames are lost */
+            continue;
         }
         fc_rx(s, &frames[i], -1);
     }
@@ -1802,6 +1924,9 @@ static void fc_reset(DeviceState *dev)
     fc_update_irq(s);
     /* CAN Tx is recessive between frames; the routing is the SIUL2's */
     fc_drive(s, true);
+    if (s->mirror_timer) {
+        fc_mirror_idle(s);
+    }
 }
 
 static void fc_set_tx_routed(void *opaque, int n, int level)
@@ -1874,11 +1999,15 @@ static void fc_init(Object *obj)
     s->node.error_flag = true;
     can_bit_reset(&s->node);
     s->bit_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, fc_bit_timer, s);
+    s->mirror_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, fc_mirror_timer, s);
     s->boff_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, fc_boff_timer, s);
     s->answer_bh = qemu_bh_new(fc_answer_bh, s);
     s->rx_edge_level[0] = true;
     s->rx_edge_level[1] = true;
     qdev_init_gpio_out_named(DEVICE(obj), &s->tx, MPC5744P_FLEXCAN_TX, 1);
+    qdev_init_gpio_out_named(DEVICE(obj), &s->rx_bus, MPC5744P_FLEXCAN_RX_BUS,
+                             1);
+    qemu_set_irq(s->rx_bus, 1);
     qdev_init_gpio_in_named(DEVICE(obj), fc_set_rx, MPC5744P_FLEXCAN_RX, 1);
     qdev_init_gpio_in_named(DEVICE(obj), fc_set_tx_routed,
                             MPC5744P_FLEXCAN_TX_ROUTED, 1);
@@ -1909,6 +2038,7 @@ static int fc_post_load(void *opaque, int version_id)
     can_bit_reset(&s->node);
     s->tx_mb = -1;
     s->tx_level = true;
+    fc_mirror_idle(s);
     fc_boff_arm(s);
     fc_bits_update(s);
     return 0;

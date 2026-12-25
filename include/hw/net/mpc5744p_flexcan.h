@@ -38,11 +38,13 @@ OBJECT_DECLARE_SIMPLE_TYPE(MPC5744PFlexCANState, MPC5744P_FLEXCAN)
  * CAN Tx and "rx" takes the level of CAN Rx; "tx-routed" and "rx-routed"
  * say whether CAN Tx reaches a pad and CAN Rx comes from one.
  * Unconnected, both count as routed and CAN Rx is recessive.
+ * "rx-bus" is the NRZ level of the linked can-bus, for the board RX net.
  */
 #define MPC5744P_FLEXCAN_TX         "tx"
 #define MPC5744P_FLEXCAN_RX         "rx"
 #define MPC5744P_FLEXCAN_TX_ROUTED  "tx-routed"
 #define MPC5744P_FLEXCAN_RX_ROUTED  "rx-routed"
+#define MPC5744P_FLEXCAN_RX_BUS     "rx-bus"
 
 struct MPC5744PFlexCANState {
     SysBusDevice parent_obj;
@@ -52,6 +54,7 @@ struct MPC5744PFlexCANState {
     CanBusState *canbus;
     CanBusClientState bus_client;
     qemu_irq tx;
+    qemu_irq rx_bus;
     bool tx_routed;
     bool rx_routed;
 
@@ -65,6 +68,21 @@ struct MPC5744PFlexCANState {
     bool rx_level;
     bool tx_level;
     int tx_mb;
+
+    /*
+     * With a can-bus, frames stay whole on that bus. The same classic
+     * frames are also played as NRZ bits: TX on "tx", every bus frame
+     * on "rx-bus".
+     */
+    QEMUTimer *mirror_timer;
+    qemu_can_frame mirror_q[16];
+    bool mirror_tx[16];
+    uint8_t mirror_head;
+    uint8_t mirror_count;
+    uint8_t mirror_bits[CAN_BIT_MAX_STUFFED + 16];
+    uint16_t mirror_len;
+    uint16_t mirror_pos;
+    bool mirror_driving_tx;
 
     /*
      * Receive buffer lock (MPC5744PRM 45.4.6.3): the locked buffer or -1,
