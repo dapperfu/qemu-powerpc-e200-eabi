@@ -18,7 +18,7 @@
  * short: one message per frame, JSON Lines by default (the codec is
  * behind E200SILCodec), each with "v", "type", "seq" and, from QEMU, the
  * virtual time "t" in nanoseconds of QEMU_CLOCK_VIRTUAL. The harness
- * sends HELLO, RESET, DRIVE, SAMPLE, FAULT, WAVE, CANCEL, CONTINUE; QEMU
+ * sends HELLO, RESET, DRIVE, SAMPLE, FAULT, WAVE, WIRE, CANCEL, CONTINUE; QEMU
  * answers with READY, RESET_DONE, SAMPLE_RESULT, ACK or ERROR and
  * reports OBSERVE, EDGE_BATCH, SYNC and DIAG.
  *
@@ -100,7 +100,7 @@ struct E200SILDeferred {
 static const char * const sil_features[] = {
     "drive", "sample", "fault", "reset", "lockstep", "free", "edge_batch",
     "diag", "wave", "on_disconnect", "pads", "cancel", "batch_split",
-    "reset_generation", "vmstate", "count",
+    "reset_generation", "vmstate", "count", "wire",
 };
 
 static const char * const sil_defer_names[] = {
@@ -118,6 +118,8 @@ static const char * const sil_wave_names[] = {
 };
 
 static void sil_frame(E200SILState *s, QDict *req, const char *error);
+static void sil_op_wire(E200SILState *s, const QDict *req, int64_t seq);
+static void sil_wire_timer(void *opaque);
 
 static int64_t sil_now(void)
 {
@@ -666,11 +668,15 @@ static bool sil_parse_count(E200SILState *s, const QDict *req, int64_t seq,
     return true;
 }
 
+static void sil_wire_follow(E200SILState *s, int net);
+static void sil_wire_drop(E200SILState *s);
+
 static void sil_board_event(void *opaque, const E200BoardEvent *ev)
 {
     E200SILState *s = opaque;
     QDict *msg;
 
+    sil_wire_follow(s, ev->net);
     if (!s->ready) {
         return;
     }
@@ -1491,6 +1497,7 @@ static void sil_release_plant(E200SILState *s)
     int i;
 
     sil_drop_schedule(s);
+    sil_wire_drop(s);
     for (i = 0; i < E200_SIL_MAX_NCF; i++) {
         if (s->ncf_held[i / 64] & (1ull << (i % 64))) {
             sil_set_ncf(s, i, false);
@@ -2070,6 +2077,255 @@ static void sil_op_cancel(E200SILState *s, const QDict *req, int64_t seq)
               PRId64 "; it took effect, ended or was refused", ref);
 }
 
+/* Drive that copies the current level of @net onto a jumper destination */
+static E200BoardDrive sil_wire_drive_of(E200SILState *s, int net)
+{
+    E200BoardDrive drv = { .kind = E200_BOARD_DRIVE_NONE };
+    E200BoardValue v = e200_board_value(s->board, net);
+    int64_t uv = e200_board_uv(s->board, net);
+
+    if (v == E200_BOARD_HIGH) {
+        drv.kind = E200_BOARD_DRIVE_STRONG;
+        drv.value = 1;
+    } else if (v == E200_BOARD_LOW) {
+        drv.kind = E200_BOARD_DRIVE_STRONG;
+        drv.value = 0;
+    } else if (uv >= 0) {
+        drv.kind = E200_BOARD_DRIVE_ANALOG;
+        drv.uv = uv;
+    }
+    return drv;
+}
+
+static bool sil_wire_same(const E200BoardDrive *a, const E200BoardDrive *b)
+{
+    return a->kind == b->kind && a->value == b->value && a->uv == b->uv;
+}
+
+static void sil_wire_apply(E200SILState *s, int to, E200BoardDrive drv)
+{
+    if (sil_wire_same(&s->board->ext[to], &drv)) {
+        return;
+    }
+    s->wire_applying = true;
+    e200_board_drive(s->board, to, &drv);
+    s->wire_applying = false;
+}
+
+static void sil_wire_rearm(E200SILState *s)
+{
+    int64_t next = -1;
+    guint i;
+
+    if (!s->wire_pending) {
+        timer_del(&s->wire_timer);
+        return;
+    }
+    for (i = 0; i < s->wire_pending->len; i++) {
+        E200SILWirePend *p = &g_array_index(s->wire_pending, E200SILWirePend, i);
+
+        if (next < 0 || p->t < next) {
+            next = p->t;
+        }
+    }
+    if (next >= 0) {
+        timer_mod_ns(&s->wire_timer, next);
+    } else {
+        timer_del(&s->wire_timer);
+    }
+}
+
+static void sil_wire_queue(E200SILState *s, int to, int64_t t, E200BoardDrive drv)
+{
+    E200SILWirePend p = { .to = to, .t = t, .drv = drv };
+
+    if (!s->wire_pending) {
+        return;
+    }
+    if (s->wire_pending->len >= E200_SIL_MAX_WIRE_PENDING) {
+        /* Drop the oldest pending copy so a fast source cannot grow forever */
+        g_array_remove_index(s->wire_pending, 0);
+    }
+    g_array_append_val(s->wire_pending, p);
+    sil_wire_rearm(s);
+}
+
+static void sil_wire_timer(void *opaque)
+{
+    E200SILState *s = opaque;
+    int64_t now = sil_now();
+    guint i = 0;
+
+    if (!s->wire_pending) {
+        return;
+    }
+    while (i < s->wire_pending->len) {
+        E200SILWirePend p = g_array_index(s->wire_pending, E200SILWirePend, i);
+
+        if (p.t > now) {
+            i++;
+            continue;
+        }
+        g_array_remove_index(s->wire_pending, i);
+        sil_wire_apply(s, p.to, p.drv);
+    }
+    sil_wire_rearm(s);
+}
+
+static void sil_wire_copy(E200SILState *s, const E200SILWire *w)
+{
+    E200BoardDrive drv = sil_wire_drive_of(s, w->from);
+
+    if (w->delay_ns <= 0) {
+        sil_wire_apply(s, w->to, drv);
+    } else {
+        sil_wire_queue(s, w->to, sil_now() + w->delay_ns, drv);
+    }
+}
+
+static void sil_wire_follow(E200SILState *s, int net)
+{
+    unsigned i;
+
+    if (s->wire_applying) {
+        /* Still follow: a chain A->B->C must see B change. Recursion
+         * stops when the destination already has the copied drive. */
+    }
+    for (i = 0; i < s->num_wires; i++) {
+        if (s->wires[i].from == net) {
+            sil_wire_copy(s, &s->wires[i]);
+        }
+    }
+}
+
+static void sil_wire_drop(E200SILState *s)
+{
+    E200BoardDrive none = { .kind = E200_BOARD_DRIVE_NONE };
+    unsigned i;
+
+    timer_del(&s->wire_timer);
+    if (s->wire_pending) {
+        g_array_set_size(s->wire_pending, 0);
+    }
+    for (i = 0; i < s->num_wires; i++) {
+        int to = s->wires[i].to;
+
+        if (to >= 0 && s->board->ext[to].kind != E200_BOARD_DRIVE_NONE) {
+            sil_wire_apply(s, to, none);
+        }
+    }
+    s->num_wires = 0;
+}
+
+/* Resolve a WIRE endpoint to a board net. Pads, nets and connectors. */
+static bool sil_wire_net(E200SILState *s, const QDict *req, int64_t seq,
+                         const char *key, int *net)
+{
+    const char *id;
+    Signal sig;
+
+    if (!sil_opt_str(s, req, seq, key, &id) || !id) {
+        if (!id) {
+            sil_error(s, seq, "bad_request", "WIRE needs %s", key);
+        }
+        return false;
+    }
+    if (!sil_signal(s, id, &sig) || sig.net < 0) {
+        sil_error(s, seq, "unknown_signal", "no signal \"%s\" on %s Rev. %s",
+                  id, s->board->desc->board, s->board->desc->rev);
+        return false;
+    }
+    if (sig.kind == SIG_NCF || sig.kind == SIG_LED ||
+        sig.kind == SIG_BUTTON || sig.kind == SIG_POT) {
+        sil_error(s, seq, "bad_request", "WIRE copies pad, net or connector "
+                  "levels, not %s", id);
+        return false;
+    }
+    *net = sig.net;
+    return true;
+}
+
+static void sil_op_wire(E200SILState *s, const QDict *req, int64_t seq)
+{
+    const char *op;
+    int from, to, i;
+    int64_t delay_ns = 0;
+    QDict *msg;
+    QList *list;
+
+    if (!sil_opt_str(s, req, seq, "op", &op) || !op) {
+        if (!op) {
+            sil_error(s, seq, "bad_request", "WIRE needs op add, list or rm");
+        }
+        return;
+    }
+    if (!strcmp(op, "list")) {
+        msg = sil_reply(s, "ACK", seq);
+        list = qlist_new();
+        for (i = 0; i < (int)s->num_wires; i++) {
+            QDict *one = qdict_new();
+
+            qdict_put_str(one, "from",
+                          s->board->desc->nets[s->wires[i].from].name);
+            qdict_put_str(one, "to",
+                          s->board->desc->nets[s->wires[i].to].name);
+            qdict_put_int(one, "delay_ns", s->wires[i].delay_ns);
+            qlist_append(list, one);
+        }
+        qdict_put(msg, "wires", list);
+        sil_send(s, msg);
+        return;
+    }
+    if (strcmp(op, "add") && strcmp(op, "rm")) {
+        sil_error(s, seq, "bad_request", "WIRE op is add, list or rm");
+        return;
+    }
+    if (!sil_wire_net(s, req, seq, "from", &from) ||
+        !sil_wire_net(s, req, seq, "to", &to)) {
+        return;
+    }
+    if (from == to) {
+        sil_error(s, seq, "bad_request", "WIRE from and to are the same net");
+        return;
+    }
+    if (!strcmp(op, "rm")) {
+        for (i = 0; i < (int)s->num_wires; i++) {
+            if (s->wires[i].from == from && s->wires[i].to == to) {
+                E200BoardDrive none = { .kind = E200_BOARD_DRIVE_NONE };
+
+                sil_wire_apply(s, to, none);
+                s->wires[i] = s->wires[s->num_wires - 1];
+                s->num_wires--;
+                sil_send(s, sil_reply(s, "ACK", seq));
+                return;
+            }
+        }
+        sil_error(s, seq, "bad_request", "no jumper from that net to that net");
+        return;
+    }
+    if (qdict_haskey(req, "delay_ns") &&
+        (!sil_get_int(req, "delay_ns", &delay_ns) || delay_ns < 0)) {
+        sil_error(s, seq, "bad_request", "delay_ns is a non-negative integer");
+        return;
+    }
+    for (i = 0; i < (int)s->num_wires; i++) {
+        if (s->wires[i].from == from && s->wires[i].to == to) {
+            sil_error(s, seq, "bad_request", "that jumper is already installed");
+            return;
+        }
+    }
+    if (s->num_wires >= E200_SIL_MAX_WIRES) {
+        sil_error(s, seq, "queue_full", "at most %d jumpers",
+                  E200_SIL_MAX_WIRES);
+        return;
+    }
+    s->wires[s->num_wires++] = (E200SILWire) {
+        .from = from, .to = to, .delay_ns = delay_ns,
+    };
+    sil_wire_copy(s, &s->wires[s->num_wires - 1]);
+    sil_send(s, sil_reply(s, "ACK", seq));
+}
+
 static void sil_op_reset(E200SILState *s, const QDict *req, int64_t seq)
 {
     if (qdict_haskey(req, "t")) {
@@ -2250,6 +2506,8 @@ static void sil_frame(E200SILState *s, QDict *req, const char *error)
         sil_op_continue(s, req, seq);
     } else if (!strcmp(type, "WAVE")) {
         sil_op_wave(s, req, seq);
+    } else if (!strcmp(type, "WIRE")) {
+        sil_op_wire(s, req, seq);
     } else if (!strcmp(type, "CANCEL")) {
         sil_op_cancel(s, req, seq);
     } else if (!strcmp(type, "PWM_CONFIG") || !strcmp(type, "EDGE_BATCH")) {
@@ -2334,7 +2592,7 @@ static void sil_event(void *opaque, QEMUChrEvent event)
             vm_stop(RUN_STATE_PAUSED);
         }
         if (s->on_disconnect == E200_SIL_DISCONNECT_HOLD) {
-            /* Drop deferred requests and stop waves; keep net drives. */
+            /* Drop deferred requests and stop waves; keep net drives and jumpers. */
             sil_drop_schedule(s);
         } else {
             sil_release_plant(s);
@@ -2395,9 +2653,11 @@ static void sil_realize(DeviceState *dev, Error **errp)
     s->num_leds = s->board->desc->num_leds;
     s->leds = g_new0(bool, MAX(s->num_leds, 1));
     s->waves = g_new0(E200SILWave, MAX(s->board->desc->num_nets, 1));
+    s->wire_pending = g_array_new(false, false, sizeof(E200SILWirePend));
     e200_board_add_observer(s->board, sil_board_event, s);
     e200_board_add_observer(s->board, sil_led_event, s);
     timer_init_ns(&s->plant_timer, QEMU_CLOCK_VIRTUAL, sil_plant_timer, s);
+    timer_init_ns(&s->wire_timer, QEMU_CLOCK_VIRTUAL, sil_wire_timer, s);
     timer_init_ns(&s->run_timer, QEMU_CLOCK_VIRTUAL, sil_run_timer, s);
     timer_init_ms(&s->sync_timeout, QEMU_CLOCK_REALTIME, sil_sync_timeout, s);
     s->vmstate = qemu_add_vm_change_state_handler(sil_vm_state, s);
@@ -2422,6 +2682,7 @@ static void sil_init(Object *obj)
     s->on_disconnect = E200_SIL_DISCONNECT_RELEASE;
     s->batched = g_array_new(false, false, sizeof(QDict *));
     QTAILQ_INIT(&s->deferred);
+    s->wire_pending = NULL;
 }
 
 /*

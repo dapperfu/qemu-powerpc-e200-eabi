@@ -120,6 +120,27 @@ typedef struct E200SILCounter {
 
 /* The most NCF inputs of an FCCU a FAULT can name */
 #define E200_SIL_MAX_NCF    128
+/* The most pad jumpers WIRE add can install */
+#define E200_SIL_MAX_WIRES  32
+/* Delayed copies waiting for their virtual time */
+#define E200_SIL_MAX_WIRE_PENDING 256
+
+/*
+ * A jumper: the level of net @from is copied onto net @to, after
+ * @delay_ns of virtual time (0: at once).
+ */
+typedef struct E200SILWire {
+    int from;
+    int to;
+    int64_t delay_ns;
+} E200SILWire;
+
+/* One delayed copy waiting to land on @to */
+typedef struct E200SILWirePend {
+    int to;
+    int64_t t;
+    E200BoardDrive drv;
+} E200SILWirePend;
 
 struct E200SILState {
     SysBusDevice parent_obj;
@@ -182,6 +203,13 @@ struct E200SILState {
 
     /* FCCU NCF inputs a FAULT holds asserted (fccu:ncf:N) */
     uint64_t ncf_held[E200_SIL_MAX_NCF / 64];
+
+    /* Pad jumpers (WIRE): copy from-net onto to-net in virtual time */
+    E200SILWire wires[E200_SIL_MAX_WIRES];
+    unsigned num_wires;
+    GArray *wire_pending;       /* E200SILWirePend */
+    QEMUTimer wire_timer;
+    bool wire_applying;         /* a jumper drive is in progress */
 
     /* Set while a harness is connected: its session cannot be migrated */
     Error *migration_blocker;
