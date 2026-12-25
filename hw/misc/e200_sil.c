@@ -120,6 +120,8 @@ static const char * const sil_wave_names[] = {
 static void sil_frame(E200SILState *s, QDict *req, const char *error);
 static void sil_op_wire(E200SILState *s, const QDict *req, int64_t seq);
 static void sil_wire_timer(void *opaque);
+static char *sil_get_speed(Object *obj, Error **errp);
+static void sil_set_speed(Object *obj, const char *value, Error **errp);
 
 static int64_t sil_now(void)
 {
@@ -2688,6 +2690,37 @@ static void sil_init(Object *obj)
     s->batched = g_array_new(false, false, sizeof(QDict *));
     QTAILQ_INIT(&s->deferred);
     s->wire_pending = NULL;
+    s->speed = g_strdup("1");
+    object_property_add_str(obj, "speed", sil_get_speed, sil_set_speed);
+}
+
+static char *sil_get_speed(Object *obj, Error **errp)
+{
+    E200SILState *s = E200_SIL(obj);
+
+    return g_strdup(s->speed ?: "1");
+}
+
+/* Implements: SRS103 — QMP qom-set of speed max or a multiplier */
+static void sil_set_speed(Object *obj, const char *value, Error **errp)
+{
+    E200SILState *s = E200_SIL(obj);
+    double mult;
+
+    if (!value || !*value) {
+        error_setg(errp, "speed is max or a positive multiplier");
+        return;
+    }
+    if (!strcmp(value, "max")) {
+        icount_set_sleep(false);
+    } else if (qemu_strtod_finite(value, NULL, &mult) == 0 && mult > 0) {
+        icount_set_sleep(mult == 1.0);
+    } else {
+        error_setg(errp, "speed is max or a positive multiplier");
+        return;
+    }
+    g_free(s->speed);
+    s->speed = g_strdup(value);
 }
 
 /*

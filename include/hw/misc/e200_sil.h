@@ -152,6 +152,7 @@ struct E200SILState {
     char *map_hash;
     bool strict;
     uint32_t sync_timeout_ms;
+    char *speed;            /* QOM: "max" or a positive multiplier */
 
     const E200SILCodec *codec;
     GString *line;
