@@ -1710,6 +1710,33 @@ static void test_migration_roundtrip(void)
     harness_free(src);
 }
 
+/* Verifies: SRS097 — jumper copies J1-2 onto J1-1 until WIRE rm */
+static void test_wire(void)
+{
+    Harness *h = harness_new("");
+    QDict *msg;
+
+    harness_ready(h, "");
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"DRIVE\","
+                                "\"id\":\"J1-2\",\"value\":1"));
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"WIRE\",\"op\":\"add\","
+                                "\"from\":\"J1-2\",\"to\":\"J1-1\""));
+    msg = harness_reply(h, "SAMPLE_RESULT", "\"type\":\"SAMPLE\","
+                        "\"id\":\"J1-1\"");
+    g_assert_cmpstr(qdict_get_str(msg, "value"), ==, "high");
+    qobject_unref(msg);
+    msg = harness_reply(h, "ACK", "\"type\":\"WIRE\",\"op\":\"list\"");
+    g_assert_cmpint(qlist_size(qdict_get_qlist(msg, "wires")), ==, 1);
+    qobject_unref(msg);
+    qobject_unref(harness_reply(h, "ACK", "\"type\":\"WIRE\",\"op\":\"rm\","
+                                "\"from\":\"J1-2\",\"to\":\"J1-1\""));
+    msg = harness_reply(h, "SAMPLE_RESULT", "\"type\":\"SAMPLE\","
+                        "\"id\":\"J1-1\"");
+    g_assert_cmpstr(qdict_get_str(msg, "value"), !=, "high");
+    qobject_unref(msg);
+    harness_free(h);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -1723,6 +1750,7 @@ int main(int argc, char **argv)
     qtest_add_func("/devkit-mpc5744p-sil/parts", test_parts);
     qtest_add_func("/devkit-mpc5744p-sil/analog", test_analog);
     qtest_add_func("/devkit-mpc5744p-sil/wave", test_wave);
+    qtest_add_func("/devkit-mpc5744p-sil/wire", test_wire);
     qtest_add_func("/devkit-mpc5744p-sil/count", test_count);
     qtest_add_func("/devkit-mpc5744p-sil/count-errors", test_count_errors);
     qtest_add_func("/devkit-mpc5744p-sil/disconnect-hold",
