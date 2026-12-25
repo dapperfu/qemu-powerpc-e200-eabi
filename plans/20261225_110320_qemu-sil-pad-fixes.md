@@ -71,7 +71,7 @@ Update `docs/system/ppc/e200-sil.rst`: PWM/eTimer pad outputs exist; CAN pads ca
 ## Todos
 
 - [x] Save the approved plan under plans/ with a timestamped filename and commit only that file
-- [ ] Retest FlexPWM and eTimer_2 pads on this checkout's qemu-system-e200 with DevkitBench.elf; change those models only if pads stay idle
+- [x] Retest FlexPWM and eTimer_2 pads on this checkout's qemu-system-e200 with DevkitBench.elf; change those models only if pads stay idle
 - [ ] Mirror classic CAN TX/RX bits on pads while canbus stays linked; 500 kbit/s until CTRL1 is written
 - [ ] Add FlexCAN qtests for pad bits with canbus linked, TX to the bus and RX onto the pad
 - [ ] After the gdb-stop tree is clean, resume a non-strict machine on lockstep disconnect and leave strict mode paused
