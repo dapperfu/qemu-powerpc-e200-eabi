@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
 # Build qemu-system-e200 for Linux (qemu-e200-<branch>.<git tag>[+dirty].deb,
-# with "make deb") and for Windows (the same name with -win64.zip), and keep
-# the two together as one artifact and one release.
+# with "make deb") and for Windows (the same name with .exe, with "make win"),
+# and keep the two together as one artifact and one release.
 #
 # This file belongs to the e200 fork and is not an upstream QEMU file.
 
@@ -105,65 +105,40 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-glib2
             mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-nsis
             mingw-w64-ucrt-x86_64-pkgconf
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-zlib
 
-      # Named by the same rule as the .deb, from scripts/deb.mak.
-      - name: Name the package
-        run: |
-          base=$(make -s print-DIST_BASE DEB_BRANCH="$GITHUB_REF_NAME" |
-                 sed -n 's/^DIST_BASE=//p')
-          test -n "$base"
-          echo "ZIP=$base-win64.zip" >> "$GITHUB_ENV"
-          echo "PKG=$base-win64" >> "$GITHUB_ENV"
+      - name: Build the package
+        run: make win DEB_BRANCH="$GITHUB_REF_NAME"
 
-      - name: Build
+      # The name holds the branch and the tag: find it once for the steps below.
+      - name: Find the package
         run: |
-          mkdir build-win
-          cd build-win
-          ../configure \
-            --target-list=e200-softmmu \
-            --without-default-features \
-            --enable-system --enable-tcg --enable-fdt \
-            --disable-debug-tcg --enable-strip \
-            "--with-pkgversion=powerpc-vle-qemu"
-          make -j"$(nproc)"
-          make install DESTDIR="$PWD/stage"
+          exe=$(ls qemu-e200-*.exe)
+          echo "EXE=$exe" >> "$GITHUB_ENV"
 
-      # QEMU on Windows finds its firmware next to the executable, so the
-      # installed tree is taken as it is, wherever the prefix put it, and the
-      # DLLs from MSYS2 that the executable needs go beside it.
-      - name: Package
-        run: |
-          exe=$(find build-win/stage -name qemu-system-e200.exe | head -n1)
-          test -n "$exe"
-          root=$(dirname "$exe")
-          mkdir -p "$PKG"
-          cp -r "$root"/. "$PKG"/
-          ldd "$PKG/qemu-system-e200.exe" |
-            awk '$3 ~ /^\/ucrt64\// { print $3 }' | sort -u |
-            xargs -r cp -t "$PKG"/
-          cp COPYING "$PKG"/
-          ls -l "$PKG"
-          python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', '.', sys.argv[2])" "${ZIP%.zip}" "$PKG"
-
-      # Run it from the package with nothing from MSYS2 on the PATH, as it
-      # will run on a machine that has only the zip.
-      - name: Run the package
+      # Unpack it and run the emulator with nothing from MSYS2 on the PATH, as
+      # on a machine that has only the .exe.
+      - name: Unpack and run the package
         shell: pwsh
         run: |
+          $dir = "$env:RUNNER_TEMP\e200-toolchain"
+          $p = Start-Process ".\$env:EXE" -ArgumentList "/S /D=$dir" -Wait -PassThru
+          if ($p.ExitCode) { exit $p.ExitCode }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
-          & ".\$env:PKG\qemu-system-e200.exe" --version
+          $qemu = "$dir\bin\qemu-system-e200.exe"
+          & $qemu --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $m = & ".\$env:PKG\qemu-system-e200.exe" -machine help | Select-String devkit-mpc5744p
+          $m = & $qemu -machine help | Select-String devkit-mpc5744p
           if (-not $m) { exit 1 }
           $m
 
       - uses: actions/upload-artifact@v7
         with:
           name: part-win64
-          path: ${{ env.ZIP }}
+          path: ${{ env.EXE }}
           if-no-files-found: error
           retention-days: 1
 
@@ -181,9 +156,9 @@ jobs:
         run: |
           ls -l dist
           deb=$(cd dist && ls qemu-e200-*.deb)
-          zip=$(cd dist && ls qemu-e200-*-win64.zip)
+          exe=$(cd dist && ls qemu-e200-*.exe)
           echo "DEB=$deb" >> "$GITHUB_ENV"
-          echo "ZIP=$zip" >> "$GITHUB_ENV"
+          echo "EXE=$exe" >> "$GITHUB_ENV"
           echo "BUNDLE=${deb%.deb}" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v7
@@ -211,14 +186,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="deb-${GITHUB_RUN_NUMBER}"
-          gh release create "$tag" "dist/$DEB" "dist/$ZIP" \
+          gh release create "$tag" "dist/$DEB" "dist/$EXE" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --title "$BUNDLE (build ${GITHUB_RUN_NUMBER})" \
             --notes "Automated build of ${GITHUB_SHA::12} on ${GITHUB_REF_NAME}.
 
           Linux: \`sudo apt install ./${DEB}\`; the emulator is /opt/e200-toolchain/bin/qemu-system-e200.
-          Windows: unpack ${ZIP} and run qemu-system-e200.exe from the folder."
+          Windows: run ${EXE}, which unpacks to C:\\e200-toolchain unless told otherwise; the emulator is bin\\qemu-system-e200.exe in that folder."
 
       # Keep the two newest builds: releases and bundled artifacts alike.
       - name: Keep only the two newest builds
