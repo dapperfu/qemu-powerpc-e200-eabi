@@ -16,13 +16,16 @@
 #
 # The file has the name of the .deb: DIST_BASE comes from scripts/deb.mak,
 # and so do DEB_BRANCH and the version. The configure options are those of
-# "make deb" too, less the prefix: QEMU on Windows finds its firmware
-# relative to the executable.
+# "make deb" too, and so is the layout: bin/qemu-system-e200.exe, with the
+# DLLs it needs beside it, and share/qemu. The default folder is
+# C:\e200-toolchain, where the package of the LLVM fork unpacks as well. Any
+# other folder will do: QEMU finds its firmware relative to the executable.
 #
-# The .exe unpacks one folder and does nothing else: no administrator
-# rights, no registry keys, no uninstaller. It asks where to put the folder,
-# and "qemu-e200-....exe /S /D=C:\some\folder" unpacks without asking.
+# The .exe unpacks and does nothing else: no administrator rights, no
+# registry keys, no uninstaller. It asks for the folder, and
+# "qemu-e200-....exe /S /D=C:\some\folder" unpacks without asking.
 
+WIN_PREFIX  ?= C:/e200-toolchain
 WIN_BUILD   ?= build-win
 WIN_OUT     ?= $(DIST_BASE).exe
 WIN_JOBS    ?= $(shell nproc)
@@ -40,6 +43,7 @@ win:
 	       "install $$MINGW_PACKAGE_PREFIX-nsis" >&2; exit 1; }
 	mkdir -p $(win-build)
 	cd $(win-build) && $(deb-src)/configure \
+	  --prefix=$(WIN_PREFIX) --bindir=bin \
 	  --target-list=e200-softmmu \
 	  --without-default-features \
 	  --enable-system --enable-tcg --enable-fdt \
@@ -50,21 +54,23 @@ win:
 	  $(if $(filter -j%,$(MAKEFLAGS)),,-j$(WIN_JOBS))
 	cd $(win-build) && rm -rf ./win-stage ./win-root
 	$(MAKE) -C $(win-build) install DESTDIR=$(win-build)/win-stage
-	# The prefix ends up somewhere below the stage: take the folder that
-	# holds the emulator, and put the DLLs it needs from MSYS2 beside it.
+	# The prefix ends up somewhere below the stage: take the folder above
+	# bin, and put the DLLs the emulator needs from MSYS2 beside it.
 	set -e; cd $(win-build); \
 	exe=$$(find win-stage -name qemu-system-e200.exe | head -n 1); \
 	test -n "$$exe"; \
-	cp -r "$$(dirname "$$exe")" win-root; \
-	dlls=$$(ldd win-root/qemu-system-e200.exe | \
+	cp -r "$$(dirname "$$exe")/.." win-root; \
+	dlls=$$(ldd win-root/bin/qemu-system-e200.exe | \
 	  awk -v p="$$MINGW_PREFIX/" 'index($$3, p) == 1 { print $$3 }' | \
 	  sort -u); \
 	test -n "$$dlls"; \
-	cp $$dlls win-root/; \
-	cp $(deb-src)/COPYING $(deb-src)/COPYING.LIB win-root/
+	cp $$dlls win-root/bin/; \
+	mkdir -p win-root/share/doc/$(DEB_NAME); \
+	cp $(deb-src)/COPYING $(deb-src)/COPYING.LIB \
+	  win-root/share/doc/$(DEB_NAME)/
 	makensis -V2 -NOCD \
 	  "-DNAME=$(DIST_BASE)" \
-	  "-DROOT=$$(cygpath -w $(win-build)/win-root)" \
+	  "-DSTAGE=$$(cygpath -w $(win-build)/win-root)" \
 	  "-DICON=$$(cygpath -w $(deb-src)/pc-bios/qemu-nsis.ico)" \
 	  "-DOUTFILE=$$(cygpath -aw "$(WIN_OUT)")" \
 	  "$$(cygpath -w $(deb-src)/scripts/win-sfx.nsi)"

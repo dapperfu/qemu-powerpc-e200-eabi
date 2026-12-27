@@ -1,45 +1,35 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
 ;
-; Self-extracting archive of qemu-system-e200 for Windows.
+; Self-extracting .exe of qemu-system-e200 for Windows.
 ;
 ; This file belongs to the e200 fork and is not an upstream QEMU file.
 ;
-; "make win" (scripts/win.mak) runs it and defines:
-;   NAME     name of the package and of the folder it unpacks
-;   ROOT     folder with the files to pack
-;   ICON     icon of the .exe
-;   OUTFILE  the .exe to write
+; It unpacks into one folder and changes nothing else: no registry keys, no
+; PATH entry and no administrator rights. "make win" (scripts/win.mak) runs it:
+;
+;   makensis -DNAME=<name> -DSTAGE=<tree> -DICON=<ico> -DOUTFILE=<exe> \
+;     win-sfx.nsi
+;
+; The .exe takes /S to unpack without a window, and /D=<folder> as the last
+; argument, unquoted, to choose the folder.
 
 Unicode true
 SetCompressor /SOLID lzma
-ManifestDPIAware true
-
 Name "${NAME}"
 OutFile "${OUTFILE}"
 Icon "${ICON}"
-BrandingText " "
+; The folder of the e200 toolchain package, as /opt/e200-toolchain is for
+; the two .deb packages.
+InstallDir "C:\e200-toolchain"
 RequestExecutionLevel user
-ShowInstDetails show
-
-; Next to the .exe unless the user, or /D=, says otherwise.
-InstallDir "$EXEDIR\${NAME}"
-
-Caption "${NAME}"
-SubCaption 1 ": Folder"
-SubCaption 3 ": Unpacking"
-SubCaption 4 ": Done"
-DirText "Unpack qemu-system-e200 and its firmware to this folder." \
-        "Folder" "Browse..." "Choose the folder to unpack to:"
-InstallButtonText "Unpack"
-CompletedText "Done"
+; A file that cannot be written stops the extraction with a non-zero exit code.
+AllowSkipFiles off
+ShowInstDetails nevershow
 
 Page directory
 Page instfiles
 
 Section
-    ClearErrors
     SetOutPath "$INSTDIR"
-    File /r "${ROOT}\*"
-    IfErrors 0 +2
-        SetErrorLevel 2
+    File /r "${STAGE}\*.*"
 SectionEnd
