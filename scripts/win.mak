@@ -43,7 +43,7 @@ win:
 	       "install $$MINGW_PACKAGE_PREFIX-nsis" >&2; exit 1; }
 	mkdir -p $(win-build)
 	cd $(win-build) && $(deb-src)/configure \
-	  --prefix=$(WIN_PREFIX) --bindir=bin \
+	  --prefix=$(WIN_PREFIX) --bindir=bin --with-suffix=qemu \
 	  --target-list=e200-softmmu \
 	  --without-default-features \
 	  --enable-system --enable-tcg --enable-fdt \
