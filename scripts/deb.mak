@@ -31,8 +31,8 @@ DEB_BUILD   ?= build-deb
 # gives it (the deb-* release tags of CI left out), with +dirty when the
 # tree has uncommitted changes. A detached HEAD, as in CI, needs DEB_BRANCH
 # on the command line. A '/' in the branch or the tag becomes '-'.
-# DIST_BASE is the name without the extension, so that the Windows build in
-# CI can name its zip the same way ("make print-DIST_BASE").
+# DIST_BASE is the name without the extension, which "make win" gives its
+# .exe as well (scripts/win.mak).
 DEB_BRANCH  ?= $(shell git -C $(SRC_PATH) rev-parse --abbrev-ref HEAD \
 	2>/dev/null || echo unknown)
 DEB_TAG     ?= $(shell git -C $(SRC_PATH) describe --tags --always \
