@@ -146,6 +146,20 @@ static int qtest_socket_accept(QTestState *s, int sock)
     if (ret == -1) {
         fprintf(stderr, "%s failed: %s\n", __func__, strerror(errno));
     }
+#ifdef _WIN32
+    /*
+     * On Windows the new socket inherits the timeout of the listener, and a
+     * reply that takes longer would look like a closed connection.
+     */
+    timeout = 0;
+    if (ret != -1 && setsockopt(ret, SOL_SOCKET, SO_RCVTIMEO,
+                                (void *)&timeout, sizeof(timeout))) {
+        fprintf(stderr, "%s failed to clear SO_RCVTIMEO: %s\n",
+                __func__, strerror(errno));
+        close(ret);
+        return -1;
+    }
+#endif
 
     return ret;
 }
