@@ -26,7 +26,7 @@ quiet-command-run = $(if $(V),,$(if $2,printf "  %-7s %s\n" $2 $3 && ))$1
 quiet-@ = $(if $(V),,@)
 quiet-command = $(quiet-@)$(call quiet-command-run,$1,$2,$3)
 
-UNCHECKED_GOALS := TAGS gtags cscope ctags dist deb deb-clean \
+UNCHECKED_GOALS := TAGS gtags cscope ctags dist deb deb-clean win win-clean \
     help check-help print-% \
     docker docker-% lcitool-refresh vm-help vm-test vm-build-% \
     qemu-sil check-qemu-sil qemu-sil-clippy qemu-sil-clean
@@ -286,6 +286,7 @@ include $(SRC_PATH)/tests/lcitool/Makefile.include
 include $(SRC_PATH)/tests/docker/Makefile.include
 include $(SRC_PATH)/tests/vm/Makefile.include
 include $(SRC_PATH)/scripts/deb.mak
+include $(SRC_PATH)/scripts/win.mak
 # Optional external qemu-eabivle-sil client (not in this tree).
 # SIL_SRC must be an absolute path to a checkout of that repo.
 SIL_SRC ?= /projects/qemu-eabivle-sil
@@ -316,6 +317,7 @@ help:
 	$(call print-help,distclean,Remove all generated files)
 	$(call print-help,dist,Build a distributable tarball)
 	$(call print-help,deb,Build a Debian package that installs to /opt/e200-toolchain)
+	$(call print-help,win,Build a self-extracting .exe for Windows (in an MSYS2 shell))
 	@echo  ''
 	@echo  'Linux-user targets:'
 	$(call print-help,update-linux-vdso,Build linux-user vdso images)
