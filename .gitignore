@@ -2,6 +2,8 @@
 /build/
 /build-deb/
 /*.deb
+/build-win/
+/qemu-e200-*.exe
 /roms/hexagon-firmware-build/
 /.cache/
 /.vscode/
