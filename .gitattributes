@@ -1,3 +1,7 @@
+# e200 fork: check text files out with LF on every host. Git for Windows
+# sets core.autocrlf, and configure and the shell scripts do not run with CRLF.
+* text=auto eol=lf
+
 *.c.inc         diff=c
 *.h.inc         diff=c
 *.m             diff=objc

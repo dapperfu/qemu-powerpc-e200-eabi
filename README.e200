@@ -168,6 +168,23 @@ installs to as well. The emulator is
 scripts/deb.mak; "make deb-clean" removes the package and its staging
 tree and keeps the build.
 
+Windows package
+---------------
+
+    make win
+
+run in the source tree, in an MSYS2 UCRT64 shell, configures and builds in
+build-win and writes a self-extracting .exe that has the name of the .deb:
+qemu-e200-<branch>.<git tag>[+dirty].exe. It unpacks to C:\e200-toolchain
+unless told otherwise; the emulator is bin\qemu-system-e200.exe in that
+folder. It needs no administrator rights, and
+
+    qemu-e200-....exe /S /D=C:\some\folder
+
+unpacks without a window. The MSYS2 packages to install first are at the
+top of scripts/win.mak; "make win-clean" removes the package and its
+staging trees and keeps the build.
+
 References
 ----------
 

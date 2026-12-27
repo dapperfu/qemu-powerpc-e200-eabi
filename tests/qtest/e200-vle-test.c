@@ -5,12 +5,12 @@
 
 #include "qemu/osdep.h"
 #include "libqtest.h"
-#include <sys/wait.h>
 
 static void run_encoding(const uint8_t *code, size_t len, int expect)
 {
     g_autofree char *bin = g_strdup(qtest_qemu_binary(NULL));
     g_autofree char *path = NULL;
+    g_autofree char *quoted = NULL;
     g_autofree char *cmd = NULL;
     int fd;
     int status = -1;
@@ -19,9 +19,11 @@ static void run_encoding(const uint8_t *code, size_t len, int expect)
     g_assert_cmpint(fd, >=, 0);
     g_assert_cmpint(write(fd, code, len), ==, (gssize)len);
     close(fd);
+    /* The command line is split as a shell does: keep the backslashes */
+    quoted = g_shell_quote(path);
     cmd = g_strdup_printf("%s -M e200-cpu -cpu e200z0 -display none "
                           "-device loader,file=%s,addr=0",
-                          bin, path);
+                          bin, quoted);
     g_assert_true(g_spawn_command_line_sync(cmd, NULL, NULL, &status, NULL));
     unlink(path);
     g_assert_true(WIFEXITED(status));

@@ -214,6 +214,30 @@ qtests_e200 = \
   (config_all_devices.has_key('CONFIG_S32R') ?                                                    \
     ['s32r-boot-test', 's32r-mc-me-test'] : [])
 
+# e200 fork: these play the other end of a socket and handle it as a file
+# descriptor (read, write, poll, passing it to QEMU), which Windows sockets
+# are not
+if host_os == 'windows'
+  e200_socket_tests = ['devkit-mpc5744p-bus-test', 'devkit-mpc5744p-sil-test',
+                       'e200-fixture-test', 'mpc5744p-enet-test',
+                       'mpc5744p-flexray-test', 'mpc5744p-srx-test',
+                       'mpc5744p-zipwire-test']
+  portable = []
+  foreach t : qtests_e200
+    if t not in e200_socket_tests
+      portable += t
+    endif
+  endforeach
+  qtests_e200 = portable
+  portable = []
+  foreach t : qtests_ppc
+    if t not in e200_socket_tests
+      portable += t
+    endif
+  endforeach
+  qtests_ppc = portable
+endif
+
 qtests_ppc64 = \
   qtests_ppc + \
   (config_all_devices.has_key('CONFIG_PSERIES') ? ['device-plug-test'] : []) +               \
