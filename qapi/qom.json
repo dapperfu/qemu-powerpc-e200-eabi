@@ -309,6 +309,27 @@
             'canbus': 'str' } }
 
 ##
+# @CanHostSocketcandProperties:
+#     Properties for can-host-socketcand objects (e200 fork only).
+#
+# @if: name of the CAN interface to open at the socketcand server
+#
+# @canbus: object ID of the can-bus object to connect to the interface
+#
+# @host: host of the socketcand server (default: 127.0.0.1)
+#
+# @port: TCP port of the socketcand server (default: 29537, the port
+#     of vcan-gateway)
+#
+# Since: 11.2
+##
+{ 'struct': 'CanHostSocketcandProperties',
+  'data': { 'if': 'str',
+            'canbus': 'str',
+            '*host': 'str',
+            '*port': 'uint16' } }
+
+##
 # @FlexRayHostSocketProperties:
 #     Properties for flexray-host-socket objects (e200 fork only).
 #
@@ -1294,6 +1315,7 @@
     'can-host-candump',
     { 'name': 'can-host-socketcan',
       'if': 'CONFIG_LINUX' },
+    'can-host-socketcand',
     'colo-compare',
     'cryptodev-backend',
     'cryptodev-backend-builtin',
@@ -1376,6 +1398,7 @@
       'can-host-candump':           'CanHostCandumpProperties',
       'can-host-socketcan':         { 'type': 'CanHostSocketcanProperties',
                                       'if': 'CONFIG_LINUX' },
+      'can-host-socketcand':        'CanHostSocketcandProperties',
       'colo-compare':               'ColoCompareProperties',
       'cryptodev-backend':          'CryptodevBackendProperties',
       'cryptodev-backend-builtin':  'CryptodevBackendProperties',
