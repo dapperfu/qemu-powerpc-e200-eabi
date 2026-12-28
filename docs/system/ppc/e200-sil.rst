@@ -476,6 +476,15 @@ writes every frame on the bus to a file in the ``candump -l`` format::
 ``canplayer`` and ``log2asc`` read ``vcan0.log``. ``candump -L`` prints
 the same lines. See :doc:`../devices/can`.
 
+On Windows, ``can-host-socketcand`` takes the place of
+``can-host-socketcan``. It reaches the interfaces of vcan-rs through
+``vcan-gateway``::
+
+  qemu-system-e200 -M devkit-mpc5744p,canbus0=canbus0 \
+      -object can-bus,id=canbus0 \
+      -object can-host-socketcand,id=canhost0,if=vcan0,canbus=canbus0 \
+      -kernel firmware.elf
+
 ``scripts/e200_sil.py`` is a client for Python and a harness for the
 command line, with a stimulus runner and a machine-readable log::
 
@@ -485,6 +494,10 @@ command line, with a stimulus runner and a machine-readable log::
   scripts/e200_sil.py --socket /tmp/sil.sock drive part:SW1 1
   scripts/e200_sil.py --socket /tmp/sil.sock --nets \
       plans/devkit-mpc5744p-nets.tsv run stimulus.json --log run.jsonl
+
+``--socket`` also takes ``tcp:HOST:PORT``, for a chardev such as
+``socket,id=sil,host=127.0.0.1,port=5744,server=on,wait=off``. Python on
+Windows has no Unix sockets, so use that form there.
 
 The Rust laboratory CLI lives in the separate
 `qemu-eabivle-sil <https://github.com/dapperfu/qemu-eabivle-sil>`_
