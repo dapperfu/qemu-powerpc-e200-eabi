@@ -16,6 +16,9 @@
 #                                                run a stimulus script in
 #                                                lockstep (see below)
 #
+# PATH is a Unix socket, or tcp:HOST:PORT for a chardev on TCP, the only
+# one that Python has on Windows.
+#
 # IDs are connector pins ("J1-2"), nets ("net:LED_RED"), pads to watch
 # ("pad:PC11"), parts ("part:SW1", "part:RV1") and LEDs ("led:D7-red").
 # --map-hash checks the board's netlist against the one the harness was
@@ -57,7 +60,9 @@ def map_hash(nets_tsv):
 
 
 class Harness:
-    """A connection to the harness interface on a Unix socket.
+    """A connection to the harness interface.
+
+    @path is that of a Unix socket, or tcp:HOST:PORT.
 
     Messages that are not the answer to a request are handed to on_event
     and kept in self.events; self.values has the last value of every
@@ -65,24 +70,39 @@ class Harness:
     """
 
     def __init__(self, path, timeout=30, connect_timeout=5, log=None):
-        self.sock = socket.socket(socket.AF_UNIX)
         deadline = time.monotonic() + connect_timeout
         while True:
             try:
-                self.sock.connect(path)
+                self.sock = self._connect(path, timeout)
                 break
             except OSError:
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.05)
         self.sock.settimeout(timeout)
-        self.file = self.sock.makefile('rw')
+        self.file = self.sock.makefile('rw', encoding='utf-8', newline='\n')
         self.seq = 0
         self.events = []
         self.values = {}
         self.log = log
         self.ready = None
         self.sync = None
+
+    @staticmethod
+    def _connect(path, timeout):
+        if path.startswith('tcp:'):
+            host, port = path[len('tcp:'):].rsplit(':', 1)
+            sock = socket.create_connection((host.strip('[]'), int(port)),
+                                            timeout)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            return sock
+        sock = socket.socket(socket.AF_UNIX)
+        try:
+            sock.connect(path)
+        except OSError:
+            sock.close()
+            raise
+        return sock
 
     def close(self):
         self.file.close()
@@ -226,7 +246,8 @@ def run_script(h, script, map_hash_value):
 
 def main():
     ap = argparse.ArgumentParser(description='Harness for the e200 boards')
-    ap.add_argument('--socket', required=True, help='the harness socket')
+    ap.add_argument('--socket', required=True,
+                    help='the harness socket: a path or tcp:HOST:PORT')
     ap.add_argument('--map-hash', help='the netlist hash to insist on')
     ap.add_argument('--nets', help='compute the hash from this netlist')
     sub = ap.add_subparsers(dest='cmd', required=True)
