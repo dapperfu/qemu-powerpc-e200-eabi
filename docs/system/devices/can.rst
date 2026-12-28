@@ -4,8 +4,9 @@ The CAN bus emulation provides mechanism to connect multiple
 emulated CAN controller chips together by one or multiple CAN buses
 (the controller device "canbus"  parameter). The individual buses
 can be connected to the host. Linux SocketCAN (``can-host-socketcan``,
-interface ``can0`` or ``vcan0``) exchanges frames with the host, and
-``can-host-candump`` writes them to a candump log.
+interface ``can0`` or ``vcan0``) exchanges frames with the host,
+``can-host-socketcand`` does the same through a socketcand server, also
+on Windows, and ``can-host-candump`` writes them to a candump log.
 
 The concept of buses is generic and different CAN controllers
 can be implemented.
@@ -198,9 +199,33 @@ bridged to host system ``can0`` interface::
 Note that in the Linux guest, bitrate for the FlexCAN device is ignored,
 but needs to be set via the ``ip`` command.
 
+CAN interfaces behind a socketcand server
+-----------------------------------------
+``can-host-socketcand`` joins a ``can-bus`` to a CAN interface over TCP,
+with the socketcand protocol in raw mode. It works on every host. On
+Windows, which has no SocketCAN, ``vcan-gateway`` of the vcan-rs project
+is the server::
+
+    -object can-bus,id=canbus0 \
+    -object can-host-socketcand,id=canhost0,if=vcan0,canbus=canbus0
+
+``if`` is the name of the interface at the server. ``host`` and ``port``
+say where the server is, by default ``127.0.0.1`` and 29537, the port of
+``vcan-gateway``. The ``socketcand`` daemon of Linux uses 29536.
+
+The server must be running, and the interface open to it, when QEMU
+starts. If the connection ends later, QEMU prints a warning and the guest
+runs on without the host.
+
+Only classical data frames pass. Remote frames, which the protocol does
+not have, and CAN FD frames are dropped.
+
+``can-host-socketcand`` belongs to the e200 fork and is not an upstream
+QEMU object.
+
 Logging frames in candump format
 --------------------------------
-``can-host-candump`` is the second host endpoint on a ``can-bus``. It
+``can-host-candump`` is another host endpoint on a ``can-bus``. It
 writes every frame on that bus to a file in the log format of
 ``candump -l`` (can-utils), one frame per line::
 
