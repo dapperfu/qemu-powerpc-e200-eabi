@@ -9,7 +9,8 @@
  * buffer codes, receive masks, flags). CAN_0 and CAN_1 share one can-bus.
  * The machine has no boot image: it stays in static mode with the core
  * halted, which these registers do not depend on. The candump log is the
- * can-host-candump host endpoint (can-utils candump -l).
+ * can-host-candump host endpoint (can-utils candump -l). For
+ * can-host-socketcand the test is the socketcand server.
  *
  * Copyright (c) 2026 the e200 fork authors.
  *
@@ -17,6 +18,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/sockets.h"
 #include "libqtest.h"
 #include "qobject/qdict.h"
 #include "hw/net/can_bit.h"
@@ -534,6 +536,139 @@ static void test_candump_log(void)
     assert_candump_file(path_b, "vcan0", frames, G_N_ELEMENTS(frames));
     g_unlink(path_a);
     g_unlink(path_b);
+}
+
+/* The next command up to its '>', without what is before the '<' */
+static char *socketcand_command(int fd)
+{
+    GString *text = g_string_new(NULL);
+    char ch;
+
+    do {
+        g_assert_cmpint(recv(fd, &ch, 1, 0), ==, 1);
+        g_string_append_c(text, ch);
+    } while (ch != '>');
+    return g_string_free(text, FALSE);
+}
+
+static void socketcand_say(int fd, const char *text)
+{
+    g_assert_cmpint(qemu_send_full(fd, text, strlen(text)), ==,
+                    strlen(text));
+}
+
+static void assert_socketcand_command(int fd, const char *expected)
+{
+    g_autofree char *text = socketcand_command(fd);
+
+    g_assert_cmpstr(text, ==, expected);
+}
+
+/* The opening, in a thread: QEMU does it before qtest_init() returns */
+static gpointer socketcand_open(gpointer opaque)
+{
+    int fd = qemu_accept(GPOINTER_TO_INT(opaque), NULL, NULL);
+
+    g_assert_cmpint(fd, >=, 0);
+    socket_set_nodelay(fd);
+    socketcand_say(fd, "< hi >");
+    assert_socketcand_command(fd, "< open vcan3 >");
+    socketcand_say(fd, "< ok >");
+    assert_socketcand_command(fd, "< rawmode >");
+    socketcand_say(fd, "< ok >");
+    return GINT_TO_POINTER(fd);
+}
+
+/* The frame arrives through the main loop: wait for its flags */
+static void wait_iflag1(QTestState *qts, uint32_t can, uint32_t flags)
+{
+    int i;
+
+    for (i = 0; i < 1000 && rd(qts, can, IFLAG1) != flags; i++) {
+        g_usleep(10 * 1000);
+    }
+    g_assert_cmphex(rd(qts, can, IFLAG1), ==, flags);
+}
+
+static void test_socketcand(void)
+{
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    socklen_t len = sizeof(addr);
+    g_autofree char *args = NULL;
+    QTestState *qts;
+    GThread *server;
+    uint32_t cs;
+    int listener, fd;
+
+    g_assert_cmpint(socket_init(), ==, 0);
+    listener = qemu_socket(AF_INET, SOCK_STREAM, 0);
+    g_assert_cmpint(listener, >=, 0);
+    g_assert_cmpint(bind(listener, (struct sockaddr *)&addr, len), ==, 0);
+    g_assert_cmpint(listen(listener, 1), ==, 0);
+    g_assert_cmpint(getsockname(listener, (struct sockaddr *)&addr, &len),
+                    ==, 0);
+    server = g_thread_new("socketcand", socketcand_open,
+                          GINT_TO_POINTER(listener));
+    args = g_strdup_printf("-object can-bus,id=bus "
+                           "-object can-host-socketcand,id=host,canbus=bus,"
+                           "if=vcan3,port=%u "
+                           "-M devkit-mpc5744p,canbus0=bus",
+                           ntohs(addr.sin_port));
+    qts = qtest_init(args);
+    fd = GPOINTER_TO_INT(g_thread_join(server));
+    close(listener);
+
+    mux_can0(qts, true, true);
+    wr(qts, CAN0, MB_ID(8), STD(0x7E0));
+    wr(qts, CAN0, MB_CS(8), CS(RX_EMPTY, 0));
+    wr(qts, CAN0, MB_ID(9), 0x1ABCDEF0);
+    wr(qts, CAN0, MB_CS(9), CS(RX_EMPTY, 0) | CS_IDE);
+    wr(qts, CAN0, MB_ID(10), STD(0x001));
+    wr(qts, CAN0, MB_CS(10), CS(RX_EMPTY, 0));
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    /* To the host. The remote frame has no command and is left out. */
+    can_send(qts, CAN0, 0, 0, STD(0x005), 0, 0, 0);
+    can_send(qts, CAN0, 0, CS_RTR, STD(0x010), 0, 0, 0);
+    can_send(qts, CAN0, 0, 0, STD(0x7E1), 8, 0x11223344, 0x55667788);
+    can_send(qts, CAN0, 0, CS_IDE | CS_SRR, 0x00000123, 3, 0x0102FF00, 0);
+    assert_socketcand_command(fd, "< send 005 0 >");
+    assert_socketcand_command(fd, "< send 7E1 8 11 22 33 44 55 66 77 88 >");
+    assert_socketcand_command(fd, "< send 00000123 3 01 02 FF >");
+    wr(qts, CAN0, IFLAG1, 0xFFFFFFFF);
+
+    /*
+     * From the host: what is no data frame is skipped, and an element may
+     * come in pieces. The last frame is empty.
+     */
+    socketcand_say(fd, "< echo >< frame 7E0 23.424242 0102030405060708F9 >"
+                       "< frame 7E0 23.424242 FF00 >< frame 1ABCDEF0 23.4");
+    wait_iflag1(qts, CAN0, 1 << 8);
+    socketcand_say(fd, "24242 A1 B2 C3 >< frame 001 23.424242  >");
+    wait_iflag1(qts, CAN0, (1 << 8) | (1 << 9) | (1 << 10));
+    cs = rd(qts, CAN0, MB_CS(8));
+    g_assert_cmphex(CODE(cs), ==, RX_FULL);
+    g_assert_cmphex(DLC(cs), ==, 2);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(8)) >> 16, ==, 0xFF00);
+    cs = rd(qts, CAN0, MB_CS(9));
+    g_assert_cmphex(CODE(cs), ==, RX_FULL);
+    g_assert_cmphex(DLC(cs), ==, 3);
+    g_assert_cmphex(rd(qts, CAN0, MB_D0(9)) >> 8, ==, 0xA1B2C3);
+    cs = rd(qts, CAN0, MB_CS(10));
+    g_assert_cmphex(CODE(cs), ==, RX_FULL);
+    g_assert_cmphex(DLC(cs), ==, 0);
+
+    /* Without the server the guest runs on, on a bus of its own */
+    close(fd);
+    g_usleep(50 * 1000);
+    wr(qts, CAN0, IFLAG1, 0xFFFFFFFF);
+    can_send(qts, CAN0, 0, 0, STD(0x005), 1, 0, 0);
+    can_send(qts, CAN0, 1, 0, STD(0x005), 1, 0, 0);
+    g_assert_cmphex(rd(qts, CAN0, IFLAG1) & 3, ==, 3);
+    qtest_quit(qts);
 }
 
 /*
@@ -1081,6 +1216,7 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-flexcan/byte-writes", test_byte_writes);
     qtest_add_func("/mpc5744p-flexcan/pins", test_pins);
     qtest_add_func("/mpc5744p-flexcan/candump-log", test_candump_log);
+    qtest_add_func("/mpc5744p-flexcan/socketcand", test_socketcand);
     qtest_add_func("/mpc5744p-flexcan/bits/receive", test_bits_receive);
     qtest_add_func("/mpc5744p-flexcan/bits/transmit", test_bits_transmit);
     qtest_add_func("/mpc5744p-flexcan/bits/arbitration",
