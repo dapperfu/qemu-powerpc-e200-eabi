@@ -48,4 +48,33 @@ struct CanHostClass {
     void (*disconnect)(CanHostState *ch);
 };
 
+/*
+ * Buses by the name of a host interface, net/can/can_ifname.c (e200 fork
+ * only)
+ */
+
+/**
+ * can_bus_from_name:
+ * @name: the id or QOM path of a can-bus, or a CAN interface of the host
+ * @errp: pointer to error object
+ *
+ * If there is no can-bus @name, create one and join it to the interface
+ * @name: through can-host-socketcan where QEMU has it, otherwise through
+ * can-host-socketcand. Later calls with the same name return that bus.
+ *
+ * Returns: the bus, or %NULL with @errp set.
+ */
+CanBusState *can_bus_from_name(const char *name, Error **errp);
+
+/**
+ * can_bus_name_property_add:
+ * @obj: the object, usually a machine
+ * @name: the name of the property
+ * @field: where the value is stored; freed with the property
+ *
+ * Add a string property for can_bus_from_name(). Setting it joins nothing
+ * yet.
+ */
+void can_bus_name_property_add(Object *obj, const char *name, char **field);
+
 #endif
