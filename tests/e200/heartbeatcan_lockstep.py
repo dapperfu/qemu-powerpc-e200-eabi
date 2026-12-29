@@ -15,8 +15,9 @@
 # whole number of instructions, so a boundary between two of them is
 # passed by less than ns_per_insn.
 #
-# With --can-if the CAN_0 controller is connected to a SocketCAN
-# interface (a vcan the test may use), as the SIL harness does.
+# With --can-if the CAN_0 controller is connected to a CAN interface of
+# the host by its name (a vcan the test may use): SocketCAN on Linux,
+# vcan-rs on Windows.
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -24,12 +25,11 @@ import argparse
 import os
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', '..', 'scripts'))
-from e200_sil import Harness, map_hash    # noqa: E402
+from e200_sil import Harness, free_endpoint, map_hash    # noqa: E402
 
 MS = 1000000
 NETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..',
@@ -43,26 +43,20 @@ def main():
                     help='machine time to run, in ms')
     ap.add_argument('--step-timeout', type=float, default=2.0,
                     help='host seconds one 1 ms step may take')
-    ap.add_argument('--can-if', help='SocketCAN interface for CAN_0')
+    ap.add_argument('--can-if', help='CAN interface for CAN_0')
     ap.add_argument('elf')
     args = ap.parse_args()
 
-    tmp = tempfile.TemporaryDirectory(prefix='hbc-')
-    sock = os.path.join(tmp.name, 'sil')
-    machine = 'devkit-mpc5744p,sil=sil,sil-strict=on'
-    cmd = [args.qemu]
+    sil = free_endpoint()
+    machine = 'devkit-mpc5744p,sil=%s,sil-strict=on' % sil
     if args.can_if:
-        machine += ',canbus0=canbus0'
-        cmd += ['-object', 'can-bus,id=canbus0',
-                '-object', 'can-host-socketcan,id=canhost0,if=%s,'
-                'canbus=canbus0' % args.can_if]
-    cmd += ['-M', machine,
-            '-chardev', 'socket,id=sil,path=%s,server=on,wait=off' % sock,
-            '-icount', 'shift=4,sleep=off', '-display', 'none',
-            '-monitor', 'none', '-serial', 'null', '-kernel', args.elf]
+        machine += ',canbus0=%s' % args.can_if
+    cmd = [args.qemu, '-M', machine,
+           '-icount', 'shift=4,sleep=off', '-display', 'none',
+           '-monitor', 'none', '-serial', 'null', '-kernel', args.elf]
     qemu = subprocess.Popen(cmd)
     try:
-        h = Harness(sock, timeout=args.step_timeout)
+        h = Harness(sil, timeout=args.step_timeout)
         h.hello(mode='lockstep', quantum_ns=MS, map_hash=map_hash(NETS))
         insn_ns = h.ready['timebase']['ns_per_insn']
         t0 = time.monotonic()
