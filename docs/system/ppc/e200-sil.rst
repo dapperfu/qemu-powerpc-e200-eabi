@@ -49,14 +49,30 @@ IMCR), GPDI or the external interrupt logic, and the firmware.
 Starting it
 -----------
 
-The interface is on the chardev that the ``sil`` machine property names::
+The ``sil`` machine property says where QEMU listens for the harness. This
+is the same on Linux and on Windows::
 
-  qemu-system-e200 -M devkit-mpc5744p,sil=sil,sil-strict=on \
-      -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off \
+  qemu-system-e200 -M devkit-mpc5744p,sil=tcp:127.0.0.1:5744,sil-strict=on \
       -icount shift=4,sleep=off -display none -kernel firmware.elf
 
-Any chardev will do; a Unix socket is the usual one. One harness is
-connected at a time.
+One harness is connected at a time, and the clients take the same address::
+
+  scripts/e200_sil.py --socket tcp:127.0.0.1:5744 info
+
+``sil=tcp:HOST:PORT``
+  TCP, which every host and every language has. Whoever can reach the port
+  can drive the board and there is no password, so keep to ``127.0.0.1``
+  unless the network is trusted. With port 0 the host picks a free one,
+  which QMP ``query-chardev`` shows for the chardev ``sil-bridge``.
+
+``sil=unix:PATH``
+  A Unix socket. QEMU has these on Windows too, but Python there has not.
+
+``sil=ID``
+  The chardev with that id, for anything else that ``-chardev`` can do::
+
+    -M devkit-mpc5744p,sil=sil \
+    -chardev socket,id=sil,path=/tmp/sil.sock,server=on,wait=off
 
 ``sil-strict=on``
   The machine does not start until a harness has said HELLO with the
@@ -489,16 +505,17 @@ In the long form on Windows, ``can-host-socketcand`` takes the place of
 ``scripts/e200_sil.py`` is a client for Python and a harness for the
 command line, with a stimulus runner and a machine-readable log::
 
-  scripts/e200_sil.py --socket /tmp/sil.sock --nets \
+  scripts/e200_sil.py --socket tcp:127.0.0.1:5744 --nets \
       plans/devkit-mpc5744p-nets.tsv info
-  scripts/e200_sil.py --socket /tmp/sil.sock sample J1-2
-  scripts/e200_sil.py --socket /tmp/sil.sock drive part:SW1 1
-  scripts/e200_sil.py --socket /tmp/sil.sock --nets \
+  scripts/e200_sil.py --socket tcp:127.0.0.1:5744 sample J1-2
+  scripts/e200_sil.py --socket tcp:127.0.0.1:5744 drive part:SW1 1
+  scripts/e200_sil.py --socket tcp:127.0.0.1:5744 --nets \
       plans/devkit-mpc5744p-nets.tsv run stimulus.json --log run.jsonl
 
-``--socket`` also takes ``tcp:HOST:PORT``, for a chardev such as
-``socket,id=sil,host=127.0.0.1,port=5744,server=on,wait=off``. Python on
-Windows has no Unix sockets, so use that form there.
+``--socket`` takes what ``sil`` was given, ``tcp:HOST:PORT`` or
+``unix:PATH``; a bare path is a Unix socket. A test that starts QEMU itself
+gets a free address from ``e200_sil.free_endpoint()`` and gives it to both
+sides, as those in ``tests/e200`` do.
 
 The Rust laboratory CLI lives in the separate
 `qemu-eabivle-sil <https://github.com/dapperfu/qemu-eabivle-sil>`_
