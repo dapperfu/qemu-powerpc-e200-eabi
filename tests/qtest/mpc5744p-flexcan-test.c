@@ -672,6 +672,82 @@ static void test_socketcand(void)
 }
 
 /*
+ * canbus0=vcan3 is a bus joined to the interface vcan3, and canbus1=vcan3
+ * is the same bus: the server sees one client, and CAN_1 hears CAN_0.
+ *
+ * This needs a host without SocketCAN, where the server is the one of
+ * vcan-gateway, so its port must be free.
+ */
+static void test_ifname(void)
+{
+#ifdef CONFIG_LINUX
+    g_test_skip("the endpoint is SocketCAN, which needs an interface");
+#else
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(29537),
+        .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+    };
+    QTestState *qts;
+    GThread *server;
+    int listener, fd;
+
+    g_assert_cmpint(socket_init(), ==, 0);
+    listener = qemu_socket(AF_INET, SOCK_STREAM, 0);
+    g_assert_cmpint(listener, >=, 0);
+    if (bind(listener, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(listener);
+        g_test_skip("port 29537 is in use, by vcan-gateway?");
+        return;
+    }
+    g_assert_cmpint(listen(listener, 1), ==, 0);
+    server = g_thread_new("socketcand", socketcand_open,
+                          GINT_TO_POINTER(listener));
+    qts = qtest_init("-M devkit-mpc5744p,canbus0=vcan3,canbus1=vcan3");
+    fd = GPOINTER_TO_INT(g_thread_join(server));
+    close(listener);
+
+    mux_can0(qts, true, true);
+    mux_can1(qts, true, true);
+    wr(qts, CAN1, MB_ID(4), STD(0x123));
+    wr(qts, CAN1, MB_CS(4), CS(RX_EMPTY, 0));
+    wr(qts, CAN1, MCR, MCR_RUN);
+    wr(qts, CAN0, MCR, MCR_RUN);
+
+    can_send(qts, CAN0, 0, 0, STD(0x123), 2, 0xABCD0000, 0);
+    assert_socketcand_command(fd, "< send 123 2 AB CD >");
+    wait_iflag1(qts, CAN1, 1 << 4);
+    wr(qts, CAN1, IFLAG1, 0xFFFFFFFF);
+
+    wr(qts, CAN1, MB_CS(4), CS(RX_EMPTY, 0));
+    socketcand_say(fd, "< frame 123 23.424242 FF00 >");
+    wait_iflag1(qts, CAN1, 1 << 4);
+    g_assert_cmphex(rd(qts, CAN1, MB_D0(4)) >> 16, ==, 0xFF00);
+
+    close(fd);
+    qtest_quit(qts);
+#endif
+}
+
+/* A name that is no can-bus and cannot be an interface ends QEMU */
+static void test_ifname_invalid(void)
+{
+    const char *argv[] = {
+        qtest_qemu_binary(NULL), "-display", "none", "-accel", "qtest",
+        "-M", "devkit-mpc5744p,canbus0=no/bus", NULL
+    };
+    g_autoptr(GError) err = NULL;
+    g_autofree char *text = NULL;
+    int status;
+
+    g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL,
+                 NULL, NULL, NULL, &text, &status, &err);
+    g_assert_no_error(err);
+    g_assert_cmpint(status, !=, 0);
+    g_assert_nonnull(strstr(text, "'no/bus' is neither a can-bus nor"));
+}
+
+/*
  * A FlexCAN reaches the bus only through its pads (MPC5744PRM 16.2.11,
  * 16.2.12, Table 4-9). Without CAN Rx the controller cannot see its own
  * frame or the acknowledge, so a frame stays pending (45.3.9 ESR1 BIT0ERR,
@@ -1217,6 +1293,8 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-flexcan/pins", test_pins);
     qtest_add_func("/mpc5744p-flexcan/candump-log", test_candump_log);
     qtest_add_func("/mpc5744p-flexcan/socketcand", test_socketcand);
+    qtest_add_func("/mpc5744p-flexcan/ifname", test_ifname);
+    qtest_add_func("/mpc5744p-flexcan/ifname-invalid", test_ifname_invalid);
     qtest_add_func("/mpc5744p-flexcan/bits/receive", test_bits_receive);
     qtest_add_func("/mpc5744p-flexcan/bits/transmit", test_bits_transmit);
     qtest_add_func("/mpc5744p-flexcan/bits/arbitration",
