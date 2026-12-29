@@ -548,7 +548,13 @@ int qemu_close_socket_osfhandle(int fd)
     __except1 {
     }
 
-    if (!SetHandleInformation((HANDLE)s, flags, flags)) {
+    /*
+     * The mask names the flag to put back. With @flags as the mask the
+     * protection would stay, and closesocket() would return 0 but leave the
+     * connection open: the peer would never see it end.
+     */
+    if (!SetHandleInformation((HANDLE)s, HANDLE_FLAG_PROTECT_FROM_CLOSE,
+                              flags)) {
         errno = EACCES;
         return -1;
     }
