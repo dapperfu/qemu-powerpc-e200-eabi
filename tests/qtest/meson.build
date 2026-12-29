@@ -218,8 +218,8 @@ qtests_e200 = \
 # descriptor (read, write, poll, passing it to QEMU), which Windows sockets
 # are not
 if host_os == 'windows'
-  e200_socket_tests = ['devkit-mpc5744p-bus-test', 'devkit-mpc5744p-sil-test',
-                       'e200-fixture-test', 'mpc5744p-enet-test',
+  e200_socket_tests = ['devkit-mpc5744p-bus-test', 'e200-fixture-test',
+                       'mpc5744p-enet-test',
                        'mpc5744p-flexray-test', 'mpc5744p-srx-test',
                        'mpc5744p-zipwire-test']
   portable = []

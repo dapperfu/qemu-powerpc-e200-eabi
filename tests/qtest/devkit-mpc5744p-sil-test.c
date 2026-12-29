@@ -5,7 +5,8 @@
  * Written with AI assistance; under docs/devel/code-provenance.rst it must
  * never be submitted to upstream QEMU.
  *
- * The test is the harness: it talks to the interface on a Unix socket, as
+ * The test is the harness: it talks to the interface on a Unix socket, or
+ * on TCP where the host is Windows, as
  * docs/system/ppc/e200-sil.rst describes, and plays the firmware through
  * the qtest socket. The board is Rev. E1: J1-2 is PA3, J1-1 is PA11
  * through the level translator U22 (enabled while J29 is open), the RGB
@@ -18,6 +19,7 @@
  */
 
 #include "qemu/osdep.h"
+#include "qemu/sockets.h"
 #include "libqtest.h"
 #include "qobject/qbool.h"
 #include "qobject/qdict.h"
@@ -64,7 +66,8 @@ static char *map_hash(QTestState *qts)
 typedef struct Harness {
     QTestState *qts;
     char *dir;
-    char *path;
+    char *path;             /* the Unix socket, or NULL */
+    uint16_t port;          /* the TCP port, if there is no path */
     char *hash;
     int fd;
     int64_t seq;
@@ -78,33 +81,96 @@ typedef struct Harness {
 
 static void harness_connect(Harness *h)
 {
-    struct sockaddr_un addr = { .sun_family = AF_UNIX };
+#ifdef _WIN32
+    DWORD timeout = 30000;
+#else
+    struct timeval timeout = { .tv_sec = 30 };
+#endif
 
-    h->fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    g_assert_cmpint(h->fd, >=, 0);
-    g_assert_cmpuint(strlen(h->path), <, sizeof(addr.sun_path));
-    strcpy(addr.sun_path, h->path);
-    g_assert_cmpint(connect(h->fd, (struct sockaddr *)&addr, sizeof(addr)),
-                    ==, 0);
+    if (h->path) {
+        struct sockaddr_un addr = { .sun_family = AF_UNIX };
+
+        h->fd = qemu_socket(AF_UNIX, SOCK_STREAM, 0);
+        g_assert_cmpint(h->fd, >=, 0);
+        g_assert_cmpuint(strlen(h->path), <, sizeof(addr.sun_path));
+        strcpy(addr.sun_path, h->path);
+        g_assert_cmpint(connect(h->fd, (struct sockaddr *)&addr,
+                                sizeof(addr)), ==, 0);
+    } else {
+        struct sockaddr_in addr = {
+            .sin_family = AF_INET,
+            .sin_port = htons(h->port),
+            .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+        };
+
+        h->fd = qemu_socket(AF_INET, SOCK_STREAM, 0);
+        g_assert_cmpint(h->fd, >=, 0);
+        g_assert_cmpint(connect(h->fd, (struct sockaddr *)&addr,
+                                sizeof(addr)), ==, 0);
+        socket_set_nodelay(h->fd);
+    }
+    g_assert_cmpint(setsockopt(h->fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                               sizeof(timeout)), ==, 0);
     h->seq = 0;
+}
+
+/* The port QEMU took for tcp:127.0.0.1:0, from the name of the chardev */
+static uint16_t chardev_port(QTestState *qts)
+{
+    QDict *rsp = qtest_qmp(qts, "{ 'execute': 'query-chardev' }");
+    const QListEntry *e;
+    unsigned int port = 0;
+
+    QLIST_FOREACH_ENTRY(qdict_get_qlist(rsp, "return"), e) {
+        QDict *chr = qobject_to(QDict, qlist_entry_obj(e));
+        const char *at = strstr(qdict_get_str(chr, "filename"),
+                                "tcp:127.0.0.1:");
+
+        if (at && g_str_has_prefix(qdict_get_str(chr, "label"), "sil")) {
+            g_assert_cmpint(sscanf(at, "tcp:127.0.0.1:%u", &port), ==, 1);
+        }
+    }
+    qobject_unref(rsp);
+    g_assert_cmpuint(port, !=, 0);
+    return port;
+}
+
+/* @sil is the property, @args go on the command line; not connected */
+static Harness *harness_new_tcp(const char *sil, const char *args)
+{
+    g_autofree char *cmd = g_strdup_printf("-M devkit-mpc5744p,sil=%s %s",
+                                           sil, args);
+    Harness *h = g_new0(Harness, 1);
+
+    h->dir = g_dir_make_tmp("e200-sil-XXXXXX", NULL);
+    g_assert_nonnull(h->dir);
+    h->qts = qtest_init(cmd);
+    h->port = chardev_port(h->qts);
+    h->hash = map_hash(h->qts);
+    h->fd = -1;
+    return h;
 }
 
 /* @extra goes on -M, @args on the command line */
 static Harness *harness_new_full(const char *extra, const char *args,
                                  bool connect)
 {
+#ifdef _WIN32
+    g_autofree char *sil = g_strdup_printf("tcp:127.0.0.1:0%s", extra);
+    Harness *h = harness_new_tcp(sil, args);
+#else
     Harness *h = g_new0(Harness, 1);
     g_autofree char *cmd = NULL;
 
     h->dir = g_dir_make_tmp("e200-sil-XXXXXX", NULL);
     g_assert_nonnull(h->dir);
     h->path = g_build_filename(h->dir, "sil", NULL);
-    cmd = g_strdup_printf("-M devkit-mpc5744p,sil=sil%s -chardev "
-                          "socket,id=sil,path=%s,server=on,wait=off %s",
-                          extra, h->path, args);
+    cmd = g_strdup_printf("-M devkit-mpc5744p,sil=unix:%s%s %s",
+                          h->path, extra, args);
     h->qts = qtest_init(cmd);
     h->hash = map_hash(h->qts);
     h->fd = -1;
+#endif
     if (connect) {
         harness_connect(h);
     }
@@ -135,7 +201,9 @@ static void harness_free(Harness *h)
     }
     close(h->fd);
     qtest_quit(h->qts);
-    unlink(h->path);
+    if (h->path) {
+        unlink(h->path);
+    }
     rmdir(h->dir);
     g_free(h->hash);
     g_free(h->path);
@@ -145,7 +213,7 @@ static void harness_free(Harness *h)
 
 static void harness_write_raw(Harness *h, const void *buf, size_t len)
 {
-    g_assert_cmpint(write(h->fd, buf, len), ==, len);
+    g_assert_cmpint(qemu_send_full(h->fd, buf, len), ==, len);
 }
 
 static void harness_write(Harness *h, const char *line)
@@ -179,10 +247,7 @@ static QDict *harness_read(Harness *h)
     char c;
 
     for (;;) {
-        GPollFD pfd = { .fd = h->fd, .events = G_IO_IN };
-
-        g_assert_cmpint(g_poll(&pfd, 1, 30000), ==, 1);
-        g_assert_cmpint(read(h->fd, &c, 1), ==, 1);
+        g_assert_cmpint(recv(h->fd, &c, 1, 0), ==, 1);
         if (c == '\n') {
             break;
         }
@@ -1710,9 +1775,58 @@ static void test_migration_roundtrip(void)
     harness_free(src);
 }
 
+/* HELLO, over whatever @sil and @args make of the interface */
+static void check_endpoint(const char *sil, const char *args)
+{
+    Harness *h = harness_new_tcp(sil, args);
+
+    harness_connect(h);
+    harness_ready(h, "");
+    /* The next harness connects to the same port */
+    close(h->fd);
+    harness_connect(h);
+    harness_ready(h, "");
+    harness_free(h);
+}
+
+static void test_endpoint_tcp(void)
+{
+    check_endpoint("tcp:127.0.0.1:0", "");
+}
+
+static void test_endpoint_chardev(void)
+{
+    check_endpoint("sil", "-chardev socket,id=sil,host=127.0.0.1,port=0,"
+                   "server=on,wait=off");
+}
+
+static void test_endpoint_invalid(void)
+{
+    const char *argv[] = {
+        qtest_qemu_binary(NULL), "-display", "none", "-accel", "qtest",
+        "-M", "devkit-mpc5744p,sil=nowhere", NULL
+    };
+    g_autoptr(GError) err = NULL;
+    g_autofree char *text = NULL;
+    int status;
+
+    g_spawn_sync(NULL, (char **)argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL,
+                 NULL, NULL, NULL, &text, &status, &err);
+    g_assert_no_error(err);
+    g_assert_cmpint(status, !=, 0);
+    g_assert_nonnull(strstr(text, "no chardev 'nowhere'"));
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    g_assert_cmpint(socket_init(), ==, 0);
+
+    qtest_add_func("/devkit-mpc5744p-sil/endpoint/tcp", test_endpoint_tcp);
+    qtest_add_func("/devkit-mpc5744p-sil/endpoint/chardev",
+                   test_endpoint_chardev);
+    qtest_add_func("/devkit-mpc5744p-sil/endpoint/invalid",
+                   test_endpoint_invalid);
 
     qtest_add_func("/devkit-mpc5744p-sil/hello", test_hello);
     qtest_add_func("/devkit-mpc5744p-sil/errors", test_errors);
