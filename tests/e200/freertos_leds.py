@@ -26,12 +26,11 @@ import argparse
 import os
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', '..', 'scripts'))
-from e200_sil import Harness, map_hash    # noqa: E402
+from e200_sil import Harness, free_endpoint, map_hash    # noqa: E402
 
 MS = 1000000
 PERIOD_MS = {'led:D7-red': 1000, 'led:D7-green': 500, 'led:D7-blue': 250}
@@ -128,29 +127,27 @@ def main():
     else:
         load = ['-device', 'loader,file=%s,addr=0x%x,force-raw=on'
                 % (args.image, BOOT_HEADER)]
+    sil = free_endpoint()
     if args.mode == 'stepped':
         clock = ['-icount', 'shift=4,sleep=off']
-        machine = 'devkit-mpc5744p,sil=sil,sil-strict=on'
+        machine = 'devkit-mpc5744p,sil=%s,sil-strict=on' % sil
     else:
         clock = []
-        machine = 'devkit-mpc5744p,sil=sil'
+        machine = 'devkit-mpc5744p,sil=%s' % sil
 
-    with tempfile.TemporaryDirectory(prefix='e200-sil-') as tmp:
-        path = os.path.join(tmp, 'sil')
-        qemu = subprocess.Popen([
-            args.qemu, '-M', machine,
-            '-display', 'none', '-monitor', 'none', '-serial', 'none',
-            '-chardev', 'socket,id=sil,path=%s,server=on,wait=off' % path]
-            + clock + load)
-        try:
-            h = Harness(path)
-            if args.mode == 'stepped':
-                stepped(h)
-            else:
-                realtime(h, args.seconds)
-        finally:
-            qemu.kill()
-            qemu.wait()
+    qemu = subprocess.Popen([
+        args.qemu, '-M', machine,
+        '-display', 'none', '-monitor', 'none', '-serial', 'none']
+        + clock + load)
+    try:
+        h = Harness(sil)
+        if args.mode == 'stepped':
+            stepped(h)
+        else:
+            realtime(h, args.seconds)
+    finally:
+        qemu.kill()
+        qemu.wait()
     return 0
 
 
