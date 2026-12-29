@@ -199,6 +199,36 @@ bridged to host system ``can0`` interface::
 Note that in the Linux guest, bitrate for the FlexCAN device is ignored,
 but needs to be set via the ``ip`` command.
 
+Boards that take the name of a CAN interface
+--------------------------------------------
+The ``canbusN`` properties of the DEVKIT-MPC5744P and DEVKIT-MPC5748G
+machines take the ``id`` of a ``can-bus``, or the name of a CAN interface
+of the host. The same command line works on Linux and on Windows::
+
+    qemu-system-e200 -M devkit-mpc5744p,canbus0=can0 -kernel firmware.elf
+    qemu-system-e200 -M devkit-mpc5744p,canbus0=vcan0,canbus1=vcan1 \
+      -kernel firmware.elf
+
+If no ``can-bus`` has that ``id``, QEMU creates one and joins it to the
+interface. Controllers with the same name share the bus.
+
+===============  ==========================  =============================
+Host             Endpoint                    Where the interfaces are
+===============  ==========================  =============================
+Linux            ``can-host-socketcan``      SocketCAN, ``ip link``
+Windows, others  ``can-host-socketcand``     vcan-rs, ``vcanctl status``
+===============  ==========================  =============================
+
+On Windows, the vcan-rs broker and ``vcan-gateway`` must be running.
+Start a physical interface before the guest sends, for example with
+``vcanctl start can0``: QEMU also joins a stopped one, but its frames are
+lost. If QEMU does not find the interface, it prints an error and exits.
+
+Use the ``-object`` form of the next sections for a server at another
+address, or to add a log.
+
+The names belong to the e200 fork and are not an upstream QEMU feature.
+
 CAN interfaces behind a socketcand server
 -----------------------------------------
 ``can-host-socketcand`` joins a ``can-bus`` to a CAN interface over TCP,
