@@ -25,6 +25,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/bitops.h"
+#include "qemu/host-utils.h"
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qapi/error.h"
@@ -49,22 +50,28 @@
 #define CCR_CEN     BIT(0)
 #define CIR_CIF     BIT(0)
 
+static uint32_t stm_div(MPC5744PSTMState *s)
+{
+    return ((s->cr >> CR_CPS_SHIFT) & 0xff) + 1;
+}
+
+/*
+ * The time @ticks take, rounded up: CNT has them all by then. The divider
+ * goes with the ticks, because muldiv64() takes 32-bit factors.
+ */
 static uint64_t stm_tick_ns(MPC5744PSTMState *s, uint64_t ticks)
 {
-    uint32_t div = ((s->cr >> CR_CPS_SHIFT) & 0xff) + 1;
-
-    return muldiv64(ticks, (uint64_t)div * NANOSECONDS_PER_SECOND, s->clk_hz);
+    return muldiv64_round_up(ticks * stm_div(s), NANOSECONDS_PER_SECOND,
+                             s->clk_hz);
 }
 
 static uint32_t stm_count(MPC5744PSTMState *s, int64_t now)
 {
-    uint32_t div = ((s->cr >> CR_CPS_SHIFT) & 0xff) + 1;
-
     if (!(s->cr & CR_TEN) || !s->clk_hz) {
         return s->cnt;
     }
     return s->cnt + muldiv64(now - s->base_ns, s->clk_hz,
-                             (uint64_t)div * NANOSECONDS_PER_SECOND);
+                             NANOSECONDS_PER_SECOND) / stm_div(s);
 }
 
 /* Take a snapshot of CNT now, so that CR or CNT can change */

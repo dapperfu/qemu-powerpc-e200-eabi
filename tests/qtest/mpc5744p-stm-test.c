@@ -80,6 +80,18 @@ static void test_count_and_prescaler(void)
     qtest_writel(qts, CR, CR_CPS(4));
     qtest_clock_step(qts, 1000);
     g_assert_cmphex(qtest_readl(qts, CNT), ==, 150);
+
+    /* The largest divider, 6.4 us a tick, for the count and the match */
+    qtest_writel(qts, CNT, 0);
+    qtest_writel(qts, CMP(1), 20);
+    qtest_writel(qts, CCR(1), 1);
+    qtest_writel(qts, CR, CR_CPS(256) | CR_TEN);
+    qtest_clock_step(qts, 19 * 6400);
+    g_assert_cmphex(qtest_readl(qts, CNT), ==, 19);
+    g_assert_false(qtest_get_irq(qts, 1));
+    qtest_clock_step(qts, 6400);
+    g_assert_cmphex(qtest_readl(qts, CNT), ==, 20);
+    g_assert_true(qtest_get_irq(qts, 1));
     qtest_quit(qts);
 }
 
