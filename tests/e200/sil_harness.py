@@ -22,11 +22,10 @@ import argparse
 import os
 import subprocess
 import sys
-import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 '..', '..', 'scripts'))
-from e200_sil import Harness, map_hash  # noqa: E402
+from e200_sil import Harness, free_endpoint, map_hash  # noqa: E402
 
 STEP_NS = 1000000
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
@@ -199,26 +198,24 @@ def main():
     p = PROFILES[args.machine]
 
     log = open(args.log, 'w') if args.log else None
-    with tempfile.TemporaryDirectory(prefix='e200-sil-') as tmp:
-        path = os.path.join(tmp, 'sil')
-        cmd = [args.qemu, '-M', '%s,test-device=on,sil=sil,sil-strict=on' %
-               args.machine, '-display', 'none', '-monitor', 'none',
-               '-serial', 'none', '-icount', 'shift=4,sleep=off',
-               '-chardev', 'socket,id=sil,path=%s,server=on,wait=off' % path,
-               '-kernel', args.elf]
-        if args.cpu:
-            cmd[1:1] = ['-cpu', args.cpu]
-        qemu = subprocess.Popen(cmd)
-        try:
-            h = Harness(path, log=log)
-            run(h, p, log)
-            check('QEMU exit status', qemu.wait(timeout=30), 0)
-        finally:
-            if qemu.poll() is None:
-                qemu.kill()
-                qemu.wait()
-            if log:
-                log.close()
+    sil = free_endpoint()
+    cmd = [args.qemu, '-M', '%s,test-device=on,sil=%s,sil-strict=on' %
+           (args.machine, sil), '-display', 'none', '-monitor', 'none',
+           '-serial', 'none', '-icount', 'shift=4,sleep=off',
+           '-kernel', args.elf]
+    if args.cpu:
+        cmd[1:1] = ['-cpu', args.cpu]
+    qemu = subprocess.Popen(cmd)
+    try:
+        h = Harness(sil, log=log)
+        run(h, p, log)
+        check('QEMU exit status', qemu.wait(timeout=30), 0)
+    finally:
+        if qemu.poll() is None:
+            qemu.kill()
+            qemu.wait()
+        if log:
+            log.close()
     return 0
 
 
