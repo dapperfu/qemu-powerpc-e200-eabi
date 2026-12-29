@@ -199,7 +199,8 @@ ELF on a desktop:
 
 - qemu-powerpc-e200-eabi: the emulator and the driver of the stack.
   e200z4 / VLE CPU, the devkit-mpc5744p machine, the SIL bridge, and
-  FlexCAN bound to Linux SocketCAN (-M devkit-mpc5744p,canbus0=vcan0).
+  FlexCAN bound to a CAN interface of the host, SocketCAN on Linux and
+  vcan-rs on Windows (-M devkit-mpc5744p,canbus0=vcan0).
   https://github.com/dapperfu/qemu-powerpc-e200-eabi
   https://dapperfu.github.io/qemu-powerpc-e200-eabi/
 - qemu-eabivle-sil: an abstract HIL in software. It tests CAN, ADC, GPIO,
