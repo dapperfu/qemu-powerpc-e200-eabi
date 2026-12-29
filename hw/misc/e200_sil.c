@@ -739,6 +739,30 @@ static void sil_undefined_read(void *opaque, unsigned pad)
     sil_emit(s, msg);
 }
 
+Chardev *e200_sil_chardev(const char *name, Error **errp)
+{
+    Chardev *chr = qemu_chr_find(name);
+    bool tcp = g_str_has_prefix(name, "tcp:");
+    g_autofree char *backend = NULL;
+
+    if (chr) {
+        return chr;
+    }
+    if (!tcp && !g_str_has_prefix(name, "unix:")) {
+        error_setg(errp, "sil: no chardev '%s', and it is not "
+                   "tcp:HOST:PORT or unix:PATH", name);
+        return NULL;
+    }
+    /* Lockstep sends one short line at a time: do not wait for more */
+    backend = g_strdup_printf("%s,server=on,wait=off%s", name,
+                              tcp ? ",nodelay=on" : "");
+    chr = qemu_chr_new_noreplay(E200_SIL_CHARDEV_ID, backend, false, NULL);
+    if (!chr) {
+        error_setg(errp, "sil: cannot listen on '%s'", name);
+    }
+    return chr;
+}
+
 void e200_sil_attach_siul2(E200SILState *s, MPC57xxSIUL2State *siul2)
 {
     mpc57xx_siul2_set_undefined_read(siul2, sil_undefined_read, s);

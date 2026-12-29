@@ -189,6 +189,23 @@ struct E200SILState {
 
 typedef struct MPC57xxSIUL2State MPC57xxSIUL2State;
 
+/* The id of the chardev that e200_sil_chardev() creates */
+#define E200_SIL_CHARDEV_ID "sil-bridge"
+
+/**
+ * e200_sil_chardev:
+ * @name: where the harness connects: the id of a chardev, or an address
+ *        that QEMU listens on, tcp:HOST:PORT or unix:PATH
+ * @errp: pointer to error object
+ *
+ * Like -gdb, an address needs no -chardev. scripts/e200_sil.py takes the
+ * same string. TCP is what every host has: Python has no Unix sockets on
+ * Windows.
+ *
+ * Returns: the chardev, or %NULL with @errp set.
+ */
+Chardev *e200_sil_chardev(const char *name, Error **errp);
+
 /* Report the firmware's reads of pads with no defined level as DIAG */
 void e200_sil_attach_siul2(E200SILState *s, MPC57xxSIUL2State *siul2);
 
