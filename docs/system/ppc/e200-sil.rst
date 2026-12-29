@@ -455,11 +455,12 @@ its LIN transceiver, and the ``canbusN`` machine properties for FlexCAN
 (:doc:`devkit-mpc5744p`, :doc:`../devices/can`). The board connects them
 only where the netlist routes them to a powered transceiver.
 
-The usual CAN form is a SocketCAN interface name on ``canbusN``. QEMU
-creates the bus and ``can-host-socketcan``. Use a real ``canN`` when you
+The usual CAN form is the name of a host interface on ``canbusN``. QEMU
+creates the bus and joins it to the interface: of SocketCAN on Linux, of
+vcan-rs on Windows (:doc:`../devices/can`). Use a real ``canN`` when you
 want frames on the physical network (best for real-time / HIL
-observation); ``vcanN`` stays on the host. Host ``ip link`` create and
-up are outside QEMU but are documented with the machine::
+observation); ``vcanN`` stays on the host. Creating and starting the
+interface, with ``ip link`` or ``vcanctl``, is outside QEMU::
 
   qemu-system-e200 -M devkit-mpc5744p,canbus0=can0 -kernel firmware.elf
   qemu-system-e200 -M devkit-mpc5744p,canbus0=vcan0 -kernel firmware.elf
@@ -476,7 +477,7 @@ writes every frame on the bus to a file in the ``candump -l`` format::
 ``canplayer`` and ``log2asc`` read ``vcan0.log``. ``candump -L`` prints
 the same lines. See :doc:`../devices/can`.
 
-On Windows, ``can-host-socketcand`` takes the place of
+In the long form on Windows, ``can-host-socketcand`` takes the place of
 ``can-host-socketcan``. It reaches the interfaces of vcan-rs through
 ``vcan-gateway``::
 
