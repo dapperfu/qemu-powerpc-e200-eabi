@@ -26,9 +26,9 @@
  *            through J174, under the same conditions. canbus1 and canbus2
  *            are CAN_1 and CAN_2, which the board brings to its headers
  *            without a transceiver: a can-bus there stands for one the
- *            harness wires to those pins. Each bus takes
- *            can-host-socketcan (if=can0 or if=vcan0) and can-host-candump
- *            (a candump log); see docs/system/devices/can.rst
+ *            harness wires to those pins. Each takes the id of a can-bus,
+ *            or a CAN interface of the host by its name (can0, vcan0), on
+ *            Linux and on Windows; see docs/system/devices/can.rst
  *   RGB LED  D7, PC11 red, PC12 green, PC13 blue, cathodes through 270 ohm,
  *            common anode on 3V3_SR2: lit while the pad is driven low. The
  *            read-only properties led-red, led-green and led-blue
@@ -98,6 +98,7 @@
 #include "hw/misc/e200_sil.h"
 #include "hw/misc/led.h"
 #include "hw/ppc/mpc5744p_soc.h"
+#include "net/can_host.h"
 #include "system/block-backend.h"
 #include "system/blockdev.h"
 #include "system/kvm.h"
@@ -124,7 +125,7 @@ typedef struct DevkitMPC5744PMachineState {
     bool sil_strict;
     uint32_t sil_sync_timeout_ms;
     bool built;
-    CanBusState *canbus[MPC5744P_NUM_FLEXCAN];
+    char *canbus[MPC5744P_NUM_FLEXCAN];     /* can-bus or host interface */
     FlexRayBusState *flexraybus0;
     int fccu_eout[2];       /* part drives of FCCU_F0, FCCU_F1 */
 } DevkitMPC5744PMachineState;
@@ -344,18 +345,21 @@ static void devkit_mpc5744p_init(MachineState *machine)
                     dms->ext_12v ? "on" : "off");
     }
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
+        if (!dms->canbus[i] || !*dms->canbus[i]) {
+            continue;
+        }
         if (i == 0 && !devkit_on_sbc(dms, "J174")) {
-            if (dms->canbus[0]) {
-                warn_report("devkit-mpc5744p: FlexCAN_0 is not on a powered "
-                            "CAN transceiver (J174 %s, ext-12v %s): canbus0 "
-                            "is not connected",
-                            e200_board_jumper(&dms->board, "J174"),
-                            dms->ext_12v ? "on" : "off");
-            }
+            warn_report("devkit-mpc5744p: FlexCAN_0 is not on a powered "
+                        "CAN transceiver (J174 %s, ext-12v %s): canbus0 "
+                        "is not connected",
+                        e200_board_jumper(&dms->board, "J174"),
+                        dms->ext_12v ? "on" : "off");
             continue;
         }
         object_property_set_link(OBJECT(&dms->soc.flexcan[i]), "canbus",
-                                 OBJECT(dms->canbus[i]), &error_fatal);
+                                 OBJECT(can_bus_from_name(dms->canbus[i],
+                                                          &error_fatal)),
+                                 &error_fatal);
     }
     /* FlexRay_0: whether the board brings its pins out is unknown */
     object_property_set_link(OBJECT(&dms->soc.flexray), "flexraybus",
@@ -588,17 +592,11 @@ static void devkit_mpc5744p_instance_init(Object *obj)
     object_property_set_description(obj, "flexraybus0",
         "FlexRay bus for FLEXRAY_0 (-object flexray-bus); a host node "
         "joins it with -object flexray-host-socket");
-    /* canbus0 is FlexCAN_0, on the board's transceiver: -object can-bus */
+    /* canbus0 is FlexCAN_0, on the board's transceiver */
     for (i = 0; i < MPC5744P_NUM_FLEXCAN; i++) {
         g_autofree char *name = g_strdup_printf("canbus%d", i);
 
-        object_property_add_link(obj, name, TYPE_CAN_BUS,
-                                 (Object **)&dms->canbus[i],
-                                 object_property_allow_set_link, 0);
-        object_property_set_description(obj, name,
-            "CAN bus for this FlexCAN. Host endpoints are "
-            "can-host-socketcan (if=can0 or if=vcan0) and "
-            "can-host-candump (a candump log)");
+        can_bus_name_property_add(obj, name, &dms->canbus[i]);
     }
 }
 
