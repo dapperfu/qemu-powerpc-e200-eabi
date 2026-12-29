@@ -185,6 +185,16 @@ unpacks without a window. The MSYS2 packages to install first are at the
 top of scripts/win.mak; "make win-clean" removes the package and its
 staging trees and keeps the build.
 
+From PowerShell or a command prompt,
+
+    scripts\build-win.bat
+
+runs the same "make win" with the bash of MSYS2, also when WSL has put its
+own bash first on PATH. It does nothing when the package of the current
+commit is there already; -Force builds it anyway. Settings such as
+WIN_JOBS=4 go to make, and -Msys2 names the folder of MSYS2 if it is not
+C:\msys64.
+
 References
 ----------
 
