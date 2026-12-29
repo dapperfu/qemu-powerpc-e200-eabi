@@ -125,6 +125,52 @@ static void test_compare(void)
     qtest_quit(qts);
 }
 
+/*
+ * The virtual clock follows the host's here, as when a user runs firmware
+ * (the machine has no boot image, so the core stays halted). The timer
+ * then always fires after CNT has passed CMP, and the match must not be
+ * lost. With @busy, writes to another channel come between the two.
+ */
+static void run_late_match(bool busy)
+{
+    QTestState *qts = qtest_init("-accel tcg -M devkit-mpc5744p");
+    int i;
+
+    /* The clock of reset, 16 MHz: the set-up steps the virtual clock */
+    qtest_irq_intercept_out_named(qts, "/machine/soc/stm_0", "sysbus-irq");
+    qtest_writel(qts, CR, CR_TEN);
+    for (i = 0; i < 20; i++) {
+        int64_t end = g_get_monotonic_time() + 5 * G_TIME_SPAN_SECOND;
+
+        qtest_writel(qts, CMP(0), qtest_readl(qts, CNT) + 32000);  /* 2 ms */
+        qtest_writel(qts, CCR(0), 1);
+        while (!qtest_get_irq(qts, 0) && g_get_monotonic_time() < end) {
+            if (busy) {
+                qtest_writel(qts, CMP(3), i);
+            } else {
+                g_usleep(1000);
+            }
+            qtest_readl(qts, CR);
+        }
+        g_assert_true(qtest_get_irq(qts, 0));
+        g_assert_cmphex(qtest_readl(qts, CIR(0)), ==, 1);
+        qtest_writel(qts, CCR(0), 0);
+        qtest_writel(qts, CIR(0), 1);
+        g_assert_false(qtest_get_irq(qts, 0));
+    }
+    qtest_quit(qts);
+}
+
+static void test_late_match(void)
+{
+    run_late_match(false);
+}
+
+static void test_late_match_busy(void)
+{
+    run_late_match(true);
+}
+
 /* CNT wraps at 2^32: a compare below the count matches after the wrap */
 static void test_wrap(void)
 {
@@ -168,6 +214,8 @@ int main(int argc, char **argv)
     qtest_add_func("/mpc5744p-stm/count-and-prescaler",
                    test_count_and_prescaler);
     qtest_add_func("/mpc5744p-stm/compare", test_compare);
+    qtest_add_func("/mpc5744p-stm/late-match", test_late_match);
+    qtest_add_func("/mpc5744p-stm/late-match-busy", test_late_match_busy);
     qtest_add_func("/mpc5744p-stm/wrap", test_wrap);
     qtest_add_func("/mpc5744p-stm/intc-vector", test_intc_vector);
     return g_test_run();

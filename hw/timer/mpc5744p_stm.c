@@ -124,24 +124,37 @@ static void stm_schedule(MPC5744PSTMState *s)
     }
 }
 
-static void stm_timer_cb(void *opaque)
+/*
+ * Take the matches since the last snapshot. The timer fires late when the
+ * virtual clock follows the host's, so CNT is past CMP by then, and the
+ * guest may access the STM first: every CMP that CNT went through counts.
+ */
+static void stm_match(MPC5744PSTMState *s, int64_t now)
 {
-    MPC5744PSTMState *s = opaque;
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     uint32_t cnt = stm_count(s, now);
+    uint32_t ticks = cnt - s->cnt;
     int n;
 
+    if (!ticks) {
+        return;
+    }
     for (n = 0; n < MPC5744P_STM_NUM_CHANNELS; n++) {
-        if ((s->ccr[n] & CCR_CEN) && s->cmp[n] == cnt) {
+        /* CMP is in (s->cnt, cnt], modulo 2^32 */
+        if ((s->ccr[n] & CCR_CEN) && cnt - s->cmp[n] < ticks) {
             s->cir[n] |= CIR_CIF;
             stm_update_irq(s, n);
         }
     }
-    /*
-     * Keep the snapshot near the present so that the next deadline is
-     * counted from this match and not from a time long gone.
-     */
-    stm_sync(s, now);
+    /* A new snapshot, which keeps the part of a tick that has passed */
+    s->base_ns += stm_tick_ns(s, ticks);
+    s->cnt = cnt;
+}
+
+static void stm_timer_cb(void *opaque)
+{
+    MPC5744PSTMState *s = opaque;
+
+    stm_match(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
     stm_schedule(s);
 }
 
@@ -164,6 +177,7 @@ static uint64_t stm_read(void *opaque, hwaddr addr, unsigned size)
     case CH_CCR:
         return s->ccr[n];
     case CH_CIR:
+        stm_match(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
         return s->cir[n];
     case CH_CMP:
         return s->cmp[n];
@@ -178,6 +192,7 @@ static void stm_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     int n;
 
+    stm_match(s, now);
     if (addr == A_CR) {
         stm_sync(s, now);
         s->cr = val & CR_MASK;
@@ -244,8 +259,10 @@ static uint64_t stm_input_hz(MPC5744PSTMState *s)
 static void stm_clk_update(void *opaque, ClockEvent event)
 {
     MPC5744PSTMState *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    stm_sync(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    stm_match(s, now);
+    stm_sync(s, now);
     s->clk_hz = stm_input_hz(s);
     if (s->timer) {
         stm_schedule(s);
