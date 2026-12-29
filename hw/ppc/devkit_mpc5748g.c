@@ -19,7 +19,9 @@
  *            what the UART sends read back as on the bus; otherwise
  *            serial1 is not connected
  *   canbus0  FlexCAN_0 (PB0 TX / PB1 RX) on the CAN transceiver U20
- *            (MC33901 on Rev. B, TJA1044 on Rev. D), which 5V0_SR supplies
+ *            (MC33901 on Rev. B, TJA1044 on Rev. D), which 5V0_SR supplies.
+ *            The id of a can-bus, or a CAN interface of the host by its
+ *            name (can0, vcan0); see docs/system/devices/can.rst
  *   LEDs     USR_LED1 to USR_LED8 (DS9, DS10, DS4, DS11, DS5, DS7, DS6,
  *            DS8; sheet 14), lit while their pad is driven low. The
  *            read-only properties led1 to led8
@@ -85,7 +87,7 @@
 #include "hw/misc/e200_board.h"
 #include "hw/misc/e200_sil.h"
 #include "hw/ppc/mpc5748g_soc.h"
-#include "net/can_emu.h"
+#include "net/can_host.h"
 #include "system/block-backend.h"
 #include "system/blockdev.h"
 #include "system/kvm.h"
@@ -114,7 +116,7 @@ typedef struct DevkitMPC5748GMachineState {
     bool sil_strict;
     uint32_t sil_sync_timeout_ms;
     bool built;
-    CanBusState *canbus0;
+    char *canbus0;              /* can-bus or host interface */
 } DevkitMPC5748GMachineState;
 
 DECLARE_INSTANCE_CHECKER(DevkitMPC5748GMachineState, DEVKIT_MPC5748G_MACHINE,
@@ -254,9 +256,11 @@ static void devkit_mpc5748g_init(MachineState *machine)
         warn_report("devkit-mpc5748g: the LIN transceiver U1 has no supply "
                     "(lin-vsup=off): serial1 is not connected");
     }
-    if (dms->canbus0) {
+    if (dms->canbus0 && *dms->canbus0) {
         object_property_set_link(OBJECT(&dms->soc.flexcan0), "canbus",
-                                 OBJECT(dms->canbus0), &error_fatal);
+                                 OBJECT(can_bus_from_name(dms->canbus0,
+                                                          &error_fatal)),
+                                 &error_fatal);
     }
     sysbus_realize(SYS_BUS_DEVICE(soc), &error_fatal);
     e200_board_wire_siul2(&dms->board, &dms->soc.siul2);
@@ -454,12 +458,8 @@ static void devkit_mpc5748g_instance_init(Object *obj)
     object_property_set_description(obj, "sil-sync-timeout-ms",
         "Report an ERROR when the harness leaves a SYNC unanswered this "
         "long, in milliseconds of host time (0: never)");
-    object_property_add_link(obj, "canbus0", TYPE_CAN_BUS,
-                             (Object **)&dms->canbus0,
-                             object_property_allow_set_link, 0);
-    object_property_set_description(obj, "canbus0",
-        "CAN bus of FlexCAN_0, on the board's transceiver U20. Host "
-        "endpoints are can-host-socketcan and can-host-candump");
+    /* FlexCAN_0, on the board's transceiver U20 */
+    can_bus_name_property_add(obj, "canbus0", &dms->canbus0);
 }
 
 static void devkit_mpc5748g_class_init(ObjectClass *oc, const void *data)
