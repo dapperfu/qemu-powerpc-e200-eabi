@@ -12,13 +12,18 @@ import sys
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("path", help="Unix socket path")
+    parser.add_argument("path", help="tcp:HOST:PORT, or a Unix socket path")
     parser.add_argument("--advance-ns", type=int, default=0)
     parser.add_argument("--level", type=int, choices=(0, 1))
     args = parser.parse_args()
 
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.connect(args.path)
+    if args.path.startswith("tcp:"):
+        # The only form that Python has on Windows
+        host, port = args.path[len("tcp:"):].rsplit(":", 1)
+        sock = socket.create_connection((host, int(port)))
+    else:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(args.path)
     fp = sock.makefile("rwb", buffering=0)
     seq = 1
 
