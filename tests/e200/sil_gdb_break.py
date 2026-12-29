@@ -21,7 +21,6 @@ import socket
 import struct
 import subprocess
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..',
@@ -76,11 +75,9 @@ def main():
     args = ap.parse_args()
 
     bp = elf_symbol(args.elf, 'heartbeat_isr')
-    tmp = tempfile.TemporaryDirectory(prefix='sil-gdb-')
-    sock, port = os.path.join(tmp.name, 'sil'), free_port()
+    sil, port = e200_sil.free_endpoint(), free_port()
     qemu = subprocess.Popen([
-        args.qemu, '-M', 'devkit-mpc5744p,sil=sil,sil-strict=on',
-        '-chardev', 'socket,id=sil,path=%s,server=on,wait=off' % sock,
+        args.qemu, '-M', 'devkit-mpc5744p,sil=%s,sil-strict=on' % sil,
         '-gdb', 'tcp:127.0.0.1:%d' % port,
         '-icount', 'shift=4,sleep=off', '-display', 'none',
         '-monitor', 'none', '-serial', 'null', '-kernel', args.elf])
@@ -93,7 +90,7 @@ def main():
         return ok
 
     try:
-        h = e200_sil.Harness(sock, timeout=30)
+        h = e200_sil.Harness(sil, timeout=30)
         h.hello(mode='lockstep', quantum_ns=QUANTUM,
                 map_hash=e200_sil.map_hash(NETS))
         h.step()
