@@ -32,7 +32,7 @@
  *            The property potentiometer is its travel, 0 to 4095. No ADC
  *            is modelled yet: the level is on the net, for the harness
  *   reset    the reset button SW1 is system_reset
- *   sil      with sil=<chardev>, a test harness on that chardev drives
+ *   sil      with sil=<where>, a test harness that connects there drives
  *            and watches the board's nets (hw/misc/e200_sil.c,
  *            docs/system/ppc/e200-sil.rst)
  * The headers J2 to J4 and J12 to J14, the jumpers J11 and (Rev. D) J16
@@ -58,7 +58,8 @@
  *   lin-vsup=on        12 V on P3 pin 3, the LIN transceiver's supply
  *   test-device=on     map the e200 test device at 0xFFF70000
  *   boot-tlb-map=off   write only the start page into TLB1 of the Z4 cores
- *   sil=<chardev>      put the harness interface on that chardev
+ *   sil=<where>        listen for a harness at tcp:HOST:PORT or unix:PATH,
+ *                      or on the chardev with that id
  *   sil-strict=on      hold the machine until a harness has said HELLO
  *                      with this netlist's hash, and run in lockstep only
  *   sil-sync-timeout-ms=N
@@ -185,14 +186,9 @@ static void devkit_load_pflash(DevkitMPC5748GMachineState *dms)
 
 static void devkit_create_sil(DevkitMPC5748GMachineState *dms)
 {
-    Chardev *chr = qemu_chr_find(dms->sil_chardev);
+    Chardev *chr = e200_sil_chardev(dms->sil_chardev, &error_fatal);
     DeviceState *dev;
 
-    if (!chr) {
-        error_report("devkit-mpc5748g: sil: no chardev '%s'",
-                     dms->sil_chardev);
-        exit(EXIT_FAILURE);
-    }
     dev = qdev_new(TYPE_E200_SIL);
     object_property_add_child(OBJECT(dms), "sil-bridge", OBJECT(dev));
     qdev_prop_set_chr(dev, "chardev", chr);
@@ -508,7 +504,9 @@ static void devkit_mpc5748g_class_init(ObjectClass *oc, const void *data)
         "at reset (off: only the page of the start address)");
     object_class_property_add_str(oc, "sil", devkit_get_sil, devkit_set_sil);
     object_class_property_set_description(oc, "sil",
-        "The chardev of the harness interface (docs/system/ppc/e200-sil.rst)");
+        "Where a test harness drives and watches the board's nets: "
+        "tcp:HOST:PORT, unix:PATH or the id of a chardev "
+        "(docs/system/ppc/e200-sil.rst)");
     object_class_property_add_bool(oc, "sil-strict", devkit_get_sil_strict,
                                    devkit_set_sil_strict);
     object_class_property_set_description(oc, "sil-strict",
