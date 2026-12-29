@@ -5,19 +5,20 @@
 # docs/system/ppc/e200-sil.rst).
 # e200 fork only; not for upstream (docs/devel/code-provenance.rst).
 #
-#   e200_sil.py --socket PATH info               what the board offers
-#   e200_sil.py --socket PATH sample ID          the state of a signal
-#   e200_sil.py --socket PATH drive ID VALUE [--mode strong|weak|analog]
-#   e200_sil.py --socket PATH fault ID KIND [--mv MV]
-#   e200_sil.py --socket PATH watch [--seconds S]
+#   e200_sil.py --socket WHERE info              what the board offers
+#   e200_sil.py --socket WHERE sample ID         the state of a signal
+#   e200_sil.py --socket WHERE drive ID VALUE [--mode strong|weak|analog]
+#   e200_sil.py --socket WHERE fault ID KIND [--mv MV]
+#   e200_sil.py --socket WHERE watch [--seconds S]
 #                                                print what changes on a
 #                                                machine that runs
-#   e200_sil.py --socket PATH run SCRIPT [--log FILE]
+#   e200_sil.py --socket WHERE run SCRIPT [--log FILE]
 #                                                run a stimulus script in
 #                                                lockstep (see below)
 #
-# PATH is a Unix socket, or tcp:HOST:PORT for a chardev on TCP, the only
-# one that Python has on Windows.
+# WHERE is what the board has as sil=WHERE: tcp:HOST:PORT on every host, or
+# unix:PATH (or just PATH) where Python has Unix sockets, which it has not
+# on Windows.
 #
 # IDs are connector pins ("J1-2"), nets ("net:LED_RED"), pads to watch
 # ("pad:PC11"), parts ("part:SW1", "part:RV1") and LEDs ("led:D7-red").
@@ -59,10 +60,20 @@ def map_hash(nets_tsv):
         return hashlib.sha256(f.read()).hexdigest()[:16]
 
 
+def free_endpoint():
+    """An address for a new QEMU: sil=ADDRESS there, Harness(ADDRESS) here.
+
+    The port is free now, and only this computer can reach it.
+    """
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return 'tcp:127.0.0.1:%d' % s.getsockname()[1]
+
+
 class Harness:
     """A connection to the harness interface.
 
-    @path is that of a Unix socket, or tcp:HOST:PORT.
+    @path is tcp:HOST:PORT, unix:PATH or the path of a Unix socket.
 
     Messages that are not the answer to a request are handed to on_event
     and kept in self.events; self.values has the last value of every
@@ -92,13 +103,21 @@ class Harness:
     def _connect(path, timeout):
         if path.startswith('tcp:'):
             host, port = path[len('tcp:'):].rsplit(':', 1)
+            # Windows takes 2 s to say that nothing listens yet: ask sooner
             sock = socket.create_connection((host.strip('[]'), int(port)),
-                                            timeout)
+                                            min(timeout, 0.5))
+            if sock.getsockname() == sock.getpeername():
+                # A local port that nothing listens on can meet itself
+                sock.close()
+                raise ConnectionRefusedError(path)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             return sock
+        if not hasattr(socket, 'AF_UNIX'):
+            raise ValueError('%s: Python has no Unix sockets on this host, '
+                             'use tcp:HOST:PORT' % path)
         sock = socket.socket(socket.AF_UNIX)
         try:
-            sock.connect(path)
+            sock.connect(path.removeprefix('unix:'))
         except OSError:
             sock.close()
             raise
@@ -247,7 +266,8 @@ def run_script(h, script, map_hash_value):
 def main():
     ap = argparse.ArgumentParser(description='Harness for the e200 boards')
     ap.add_argument('--socket', required=True,
-                    help='the harness socket: a path or tcp:HOST:PORT')
+                    help='where the board listens, its sil= property: '
+                    'tcp:HOST:PORT or unix:PATH')
     ap.add_argument('--map-hash', help='the netlist hash to insist on')
     ap.add_argument('--nets', help='compute the hash from this netlist')
     sub = ap.add_subparsers(dest='cmd', required=True)
